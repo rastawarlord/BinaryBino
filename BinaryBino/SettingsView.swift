@@ -182,12 +182,20 @@ struct SettingsView: View {
             // A tap outside every About group closes the open one. The listener sees taps without taking them away from controls.
             .background(
                 WindowTapReporter { location in
-                    // Nothing to close when no group is open.
-                    guard openAboutTopic != nil else { return }
-                    // Is the tap inside any About group's area (its heading or its open box)?
-                    let insideTopic = aboutRegions.values.contains { $0.contains(location) }
-                    // Close the open group only when the tap was outside every group.
-                    if !insideTopic { openAboutTopic = nil }
+                    // Remember which group (if any) was open when this tap landed.
+                    let openBefore = openAboutTopic
+                    // Nothing to close when no group was open.
+                    guard openBefore != nil else { return }
+                    // Decide after SwiftUI has handled this same tap. Deciding now would run before a heading tap
+                    // closes its group, so the group could be closed here and then reopened by its own heading.
+                    DispatchQueue.main.async {
+                        // If the tap already changed the open group (a heading closed or switched it), leave it alone.
+                        guard openAboutTopic == openBefore else { return }
+                        // Is the tap inside any About group's area (its heading or its open box)?
+                        let insideTopic = aboutRegions.values.contains { $0.contains(location) }
+                        // Close the open group only when the tap was outside every group.
+                        if !insideTopic { openAboutTopic = nil }
+                    }
                 }
             )
             // Centred title in the bar, matching the other screens.
@@ -591,7 +599,7 @@ final class WindowTapView: UIView, UIGestureRecognizerDelegate {
     /// Called with each tap's position in window coordinates.
     var onTap: (CGPoint) -> Void
     /// The recogniser added to the window, kept so it can be removed again.
-    private var recognizer: UITapGestureRecognizer?
+    private var recognizer: PassiveTapRecognizer?
     /// The window the recogniser was added to.
     private weak var listenedWindow: UIWindow?
 
@@ -619,10 +627,10 @@ final class WindowTapView: UIView, UIGestureRecognizerDelegate {
         listenedWindow = nil
         // No window means the view has left the screen, so there is nothing more to listen for.
         guard let current = window else { return }
-        // A tap recogniser that observes taps without cancelling them.
-        let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
-        // Let the controls under the finger keep their taps.
-        tap.cancelsTouchesInView = false
+        // A passive recogniser: it watches each touch to report taps and never claims one.
+        let tap = PassiveTapRecognizer()
+        // Pass each reported tap position on to the SwiftUI side.
+        tap.onTap = { [weak self] point in self?.onTap(point) }
         // Allow it to work alongside every other recogniser.
         tap.delegate = self
         current.addGestureRecognizer(tap)
@@ -630,13 +638,60 @@ final class WindowTapView: UIView, UIGestureRecognizerDelegate {
         listenedWindow = current
     }
 
-    /// Reports the tap position in window coordinates.
-    @objc private func handleTap(_ tap: UITapGestureRecognizer) {
-        onTap(tap.location(in: nil))
-    }
-
     /// Lets this recogniser run at the same time as all others, so it never blocks them.
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
         true
+    }
+}
+
+/// A passive tap observer. It records where a single finger touched down and, if that finger
+/// barely moved before lifting, reports the position. It never recognises a gesture of its own,
+/// so SwiftUI's controls (the disclosure headings, toggles and pickers) keep every touch.
+final class PassiveTapRecognizer: UIGestureRecognizer {
+    /// Called with the touch-down position in window coordinates when a tap is detected.
+    var onTap: ((CGPoint) -> Void)?
+    /// Where the single touch started, or nil when no single-finger touch is being tracked.
+    private var startPoint: CGPoint?
+    /// True once the finger has moved far enough that it is a drag, not a tap.
+    private var didMove = false
+    /// The largest distance (in points) a finger may travel and still count as a tap.
+    private let tapSlop: CGFloat = 10
+
+    /// Starts tracking when exactly one finger touches down.
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesBegan(touches, with: event)
+        // Track only a single finger; a multi-finger touch (a pinch) is not a tap.
+        if touches.count == 1, let touch = touches.first {
+            startPoint = touch.location(in: nil)
+        } else {
+            startPoint = nil
+        }
+        didMove = false
+    }
+
+    /// Marks the touch as a drag once it travels past the tap tolerance.
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesMoved(touches, with: event)
+        guard let start = startPoint, let touch = touches.first else { return }
+        let now = touch.location(in: nil)
+        // Distance from where the finger went down to where it is now.
+        let distance = hypot(now.x - start.x, now.y - start.y)
+        if distance > tapSlop { didMove = true }
+    }
+
+    /// Reports the tap when the finger lifts without having dragged.
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesEnded(touches, with: event)
+        if !didMove, let start = startPoint { onTap?(start) }
+        startPoint = nil
+        // Finish this recogniser so UIKit resets it for the next touch.
+        state = .failed
+    }
+
+    /// Stops tracking when the system cancels the touch (for example an incoming call).
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        super.touchesCancelled(touches, with: event)
+        startPoint = nil
+        state = .failed
     }
 }
