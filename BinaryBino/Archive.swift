@@ -299,9 +299,12 @@ enum ArchiveReader {
         // Reserve exactly the promised output size.
         var output = [UInt8](repeating: 0, count: expectedSize)
         // Decode into the reserved buffer. The result is the number of bytes written, or 0 on failure.
-        let written = packed.withUnsafeBufferPointer { src in
-            output.withUnsafeMutableBufferPointer { dst in
-                compression_decode_buffer(dst.baseAddress!, dst.count, src.baseAddress!, src.count, nil, COMPRESSION_ZLIB)
+        let written: Int = packed.withUnsafeBufferPointer { src in
+            output.withUnsafeMutableBufferPointer { dst -> Int in
+                // Take the raw base addresses safely; an empty buffer yields "nothing written" instead of a crash.
+                guard let dstBase = dst.baseAddress, let srcBase = src.baseAddress else { return 0 }
+                // Decode with Apple's Compression framework (raw DEFLATE) into the reserved buffer.
+                return compression_decode_buffer(dstBase, dst.count, srcBase, src.count, nil, COMPRESSION_ZLIB)
             }
         }
         // Zero bytes written means the stream was not valid DEFLATE.

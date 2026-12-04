@@ -123,6 +123,10 @@ enum Localizer {
 
         // MARK: Settings extras
         "Reset settings": "恢复默认设置",           // Button that puts every setting back to its default.
+        "Diagnostics": "诊断",                      // Section title for the diagnostic log.
+        "Send a diagnostic log to yourself or to Apple Feedback. The log has no file contents and no personal data.": "可将诊断日志发送给自己，或提交给苹果反馈。日志不包含文件内容和个人数据。",
+        "Share diagnostic log": "分享诊断日志",     // Button that opens the share sheet.
+        "Turn on Write to share the log.": "请先打开“写入”开关，才能分享日志。", // Shown while Write is off.
 
         // MARK: About text (keys are the English sentences in AboutText)
         "BinaryBino is a pocket workbench for looking inside compiled programs (binaries) on your iPhone. It shows the file type, its hashes, how random its bytes look (entropy), its readable strings, and it decodes ARM64 instructions. It has no outside libraries and keeps you in control with Read, Modify and Write switches.":

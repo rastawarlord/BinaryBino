@@ -632,7 +632,7 @@ struct ContentView: View {
         // Font family chosen in Settings, applied to every text style that does not set its own font.
         .fontDesign(settings.font.design)
         // Text size chosen in Settings (Dynamic Type).
-        .dynamicTypeSize(settings.dynamicType)
+        .modifier(TextSizeModifier(settings: settings))
         // Bold text switch: asks SwiftUI for the bold legibility weight when on.
         .environment(\.legibilityWeight, settings.boldText ? .bold : .regular)
         // Whole-layout zoom from the Settings slider; scaling keeps taps on the right spot.
@@ -703,19 +703,39 @@ struct ActionButton: View {
     let systemImage: String
     /// What happens when the button is tapped.
     let action: () -> Void
+    /// The current Dynamic Type size, read from the environment (set by the system or by the Settings slider).
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         // The whole rectangle is the tap target, at least 48 points tall for comfortable tapping.
         Button(action: action) {
-            Label(L(title), systemImage: systemImage)
-                // A bold system font reads clearly on a dark background.
-                .font(.body.weight(.semibold))
-                // Keep the label on one line.
-                .lineLimit(1)
-                // If the text is still too wide (large Dynamic Type), shrink it rather than truncating.
-                .minimumScaleFactor(0.7)
+            // At accessibility sizes the icon sits above the text, so a long label never pushes the grid off screen.
+            if typeSize.isAccessibilitySize {
+                VStack(spacing: 6) {
+                    // The icon on its own line.
+                    Image(systemName: systemImage)
+                        .font(.title2)
+                    // The label below it, allowed to wrap onto two lines.
+                    Text(L(title))
+                        .font(.body.weight(.semibold))
+                        .lineLimit(2)
+                        .multilineTextAlignment(.center)
+                        // Wrap inside the cell width instead of stretching the cell wider than the screen.
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 // Fill the grid cell so every button is the same size.
                 .frame(maxWidth: .infinity, minHeight: 48)
+            } else {
+                Label(L(title), systemImage: systemImage)
+                    // A bold system font reads clearly on a dark background.
+                    .font(.body.weight(.semibold))
+                    // Keep the label on one line.
+                    .lineLimit(1)
+                    // If the text is still too wide, shrink it rather than truncating.
+                    .minimumScaleFactor(0.7)
+                    // Fill the grid cell so every button is the same size.
+                    .frame(maxWidth: .infinity, minHeight: 48)
+            }
         }
         // Bordered style gives a visible, tappable outline.
         .buttonStyle(.bordered)
@@ -723,6 +743,8 @@ struct ActionButton: View {
         .tint(Ansi.green)
         // Large control size keeps the hit area generous.
         .controlSize(.large)
+        // Use a rounded rectangle instead of the default capsule, so long labels are not pinched into ovals at large sizes.
+        .buttonBorderShape(.roundedRectangle(radius: 14))
         // Give UI tests a stable name for this button.
         .accessibilityIdentifier("action-\(title)")
         // Pointer hover highlight for iPad trackpads and mice (no effect on touch-only iPhones).
@@ -791,30 +813,61 @@ struct TriageView: View {
     /// Shared state. @Bindable allows `$workbench.property` bindings.
     @Bindable var workbench: Workbench
 
+    /// The current Dynamic Type size, read from the environment so the layout can adapt when it grows.
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    /// Column layout for the action buttons: two columns normally, one full-width column at accessibility sizes
+    /// so long labels never get squeezed into a narrow cell and broken mid-word.
+    private var buttonColumns: [GridItem] {
+        // True at xxxLarge and above (DynamicTypeSize is Comparable), because two columns no longer fit there.
+        if dynamicTypeSize >= .xxxLarge {
+            // A single flexible column takes the full width, giving each label room to stay on one line.
+            return [GridItem(.flexible(), spacing: 10)]
+        }
+        // Normal sizes keep the compact two-column grid.
+        return [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
+    }
+
+    /// The four action buttons, shared by both grid layouts so they stay identical.
+    @ViewBuilder
+    private var actionButtons: some View {
+        // Opens the system file importer (READ gate runs when a file is chosen).
+        ActionButton(title: "Import", systemImage: "square.and.arrow.down") {
+            workbench.showImporter = true
+        }
+        // Reads hex from the clipboard (READ gate).
+        ActionButton(title: "Paste hex", systemImage: "doc.on.clipboard") {
+            workbench.pasteHex()
+        }
+        // Reads a file that was copied in another app (READ gate).
+        ActionButton(title: "Paste file", systemImage: "doc.on.doc") {
+            workbench.pasteFile()
+        }
+        // Exports the triage report (WRITE gate). Disabled until a report exists.
+        ActionButton(title: "Report", systemImage: "square.and.arrow.up") {
+            workbench.exportReport()
+        }
+        .disabled(workbench.report == nil)
+    }
+
     /// Screen layout.
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    // Action buttons in a two-column grid so every label has room and stays on one line.
-                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                        // Opens the system file importer (READ gate runs when a file is chosen).
-                        ActionButton(title: "Import", systemImage: "square.and.arrow.down") {
-                            workbench.showImporter = true
+                    // Action buttons in a grid whose column count adapts to the text size (see buttonColumns).
+                    // Large text: a plain stack gives each button one full-width row.
+                    // Normal text: a two-column grid. Both show the same buttons from actionButtons.
+                    if dynamicTypeSize >= .xxxLarge {
+                        VStack(spacing: 10) {
+                            actionButtons
                         }
-                        // Reads hex from the clipboard (READ gate).
-                        ActionButton(title: "Paste hex", systemImage: "doc.on.clipboard") {
-                            workbench.pasteHex()
+                        // Take only the width the screen offers, so the rows never push the page sideways.
+                        .frame(maxWidth: .infinity)
+                    } else {
+                        LazyVGrid(columns: buttonColumns, spacing: 10) {
+                            actionButtons
                         }
-                        // Reads a file that was copied in another app (READ gate).
-                        ActionButton(title: "Paste file", systemImage: "doc.on.doc") {
-                            workbench.pasteFile()
-                        }
-                        // Exports the triage report (WRITE gate). Disabled until a report exists.
-                        ActionButton(title: "Report", systemImage: "square.and.arrow.up") {
-                            workbench.exportReport()
-                        }
-                        .disabled(workbench.report == nil)
                     }
 
                     // Either show the report cards or a hint about what to do.
@@ -927,24 +980,29 @@ struct TriageView: View {
         .hairlineCard()
     }
 
-    /// One key-value row with a fixed-width key column and a selectable monospaced value.
+    /// One key-value row: the key label above a selectable monospaced value.
+    /// Long unbroken values (SHA-256 hashes) scroll sideways inside their own box, so they can never widen the screen.
+    /// This layout also keeps large Dynamic Type sizes readable, because nothing sits side by side.
     /// - Parameters:
     ///   - key: label text.
     ///   - value: the fact.
     private func kv(_ key: String, _ value: String) -> some View {
-        HStack(alignment: .top) {
-            // Fixed width keeps the values aligned in a column.
+        VStack(alignment: .leading, spacing: 2) {
+            // The label, in the secondary colour so the value stands out.
             Text(key)
                 .font(.footnote)
                 .foregroundStyle(.secondary)
-                .frame(width: 80, alignment: .leading)
-            // Values are selectable so the analyst can copy hashes.
-            Text(value)
-                .font(.system(.caption, design: .monospaced))
-                .textSelection(.enabled)
-            // Push content to the left.
-            Spacer(minLength: 0)
+            // Horizontal scroll for values wider than the card; the text keeps its full length for copying.
+            ScrollView(.horizontal, showsIndicators: true) {
+                Text(value)
+                    .font(.system(.caption, design: .monospaced))
+                    .textSelection(.enabled)
+            }
+            // VoiceOver reads the key and the value as one item.
+            .accessibilityElement(children: .combine)
         }
+        // Full width so the label starts at the leading edge.
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// Picks the bar colour for a block's entropy.

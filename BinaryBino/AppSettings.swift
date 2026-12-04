@@ -63,6 +63,8 @@ final class AppSettings {
         static let contrast = "settings.highContrast"
         /// Reduce motion on or off.
         static let motion = "settings.reduceMotion"
+        /// Whether the user chose a text size (otherwise the system Dynamic Type size applies).
+        static let customText = "settings.customTextSize"
     }
 
     /// The text sizes the slider can pick, smallest first. Accessibility sizes are the largest iOS offers.
@@ -100,11 +102,19 @@ final class AppSettings {
         set {
             storedTextSizeIndex = min(max(newValue, 0), Self.textSizes.count - 1)
             defaults.set(storedTextSizeIndex, forKey: Keys.textSize)
+            // Moving the slider means the user chose a size, so it overrides the system size.
+            customTextSize = true
         }
     }
 
     /// Backing storage for `textSizeIndex`. Kept separate so the setter never reassigns itself (that recursed under @Observable).
     private var storedTextSizeIndex: Int = AppSettings.defaultTextSizeIndex
+
+    /// True once the user moves the text-size slider. When false, the system (Dynamic Type) size is used.
+    var customTextSize: Bool {
+        // Save every change.
+        didSet { defaults.set(customTextSize, forKey: Keys.customText) }
+    }
 
     /// Whole-layout zoom factor, 1.0 means normal size.
     var zoom: Double {
@@ -171,6 +181,8 @@ final class AppSettings {
         // Apply the saved high-contrast choice to the theme right away (uses the saved value, not self, during init).
         Theme.highContrast = savedContrast
         reduceMotion = defaults.bool(forKey: Keys.motion)
+        // Saved text-size override flag (false unless the user moved the slider).
+        customTextSize = defaults.bool(forKey: Keys.customText)
     }
 
     /// Puts every setting back to its default and saves that.
@@ -179,9 +191,27 @@ final class AppSettings {
         language = .english
         font = .standard
         textSizeIndex = Self.defaultTextSizeIndex
+        // Back to the system text size.
+        customTextSize = false
         zoom = 1.0
         boldText = false
         highContrast = false
         reduceMotion = false
+    }
+}
+
+/// Applies the chosen text size only when the user set one; otherwise the system Dynamic Type size is kept.
+struct TextSizeModifier: ViewModifier {
+    /// The settings that say whether a custom size is set and which one.
+    let settings: AppSettings
+
+    /// Returns the content with the custom size applied, or unchanged when the system size should be used.
+    func body(content: Content) -> some View {
+        // Only override when the user has moved the text-size slider.
+        if settings.customTextSize {
+            content.dynamicTypeSize(settings.dynamicType)
+        } else {
+            content
+        }
     }
 }

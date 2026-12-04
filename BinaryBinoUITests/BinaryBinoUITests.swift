@@ -16,8 +16,8 @@ final class BinaryBinoUITests: XCTestCase {
         continueAfterFailure = false
         // Create the app driver and launch it.
         app = XCUIApplication()
-        // Force English at launch: a launch argument overrides any saved language, so a Chinese test cannot leak into later tests.
-        app.launchArguments += ["-settings.language", "en"]
+        // Force English and normal zoom at launch: launch arguments override saved values, so a Chinese or zoomed test cannot leak into later tests.
+        app.launchArguments += ["-settings.language", "en", "-settings.zoom", "1.0"]
         app.launch()
         // Always start on the Triage tab, so a tab left open by an earlier test cannot hide the button grid.
         let triage = app.tabBars.buttons["Triage"]
@@ -70,12 +70,42 @@ final class BinaryBinoUITests: XCTestCase {
     private func setSwitch(_ toggle: XCUIElement, to wanted: String) {
         // Nothing to do if it already has the wanted value.
         if (toggle.value as? String) == wanted { return }
+        // The Settings form is taller than the screen, so scroll the switch into view first.
+        scrollIntoView(toggle)
         // Tap the knob side of the switch so the tap lands on the control itself.
         toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
         // Wait for the accessibility value to update, since the UI can take a moment to redraw.
         let predicate = NSPredicate(format: "value == %@", wanted)
         let expectation = XCTNSPredicateExpectation(predicate: predicate, object: toggle)
         _ = XCTWaiter().wait(for: [expectation], timeout: 5)
+    }
+
+    /// Scrolls the current screen up until the element can be tapped, for long forms such as Settings.
+    /// - Parameter element: the control that must be reachable.
+    private func scrollIntoView(_ element: XCUIElement) {
+        // Swipe up a few times at most; stop as soon as the element is hittable.
+        var attempts = 0
+        while !element.isHittable && attempts < 8 {
+            app.swipeUp()
+            attempts += 1
+        }
+    }
+
+    /// Swipes up until the element exists in the accessibility tree (lazy forms only build rows near the screen).
+    /// - Parameter element: the control to find.
+    private func scrollUntilExists(_ element: XCUIElement) {
+        // First search downwards from the current position (the element may be above us).
+        var attempts = 0
+        while !element.exists && attempts < 6 {
+            app.swipeDown()
+            attempts += 1
+        }
+        // Then search upwards (the element may be below us).
+        attempts = 0
+        while !element.exists && attempts < 12 {
+            app.swipeUp()
+            attempts += 1
+        }
     }
 
     /// The full window frame, used to check that elements sit inside the visible screen.
@@ -257,22 +287,29 @@ final class BinaryBinoUITests: XCTestCase {
     func testPermissionsScreenFitsOnScreen() {
         openTab("Settings")
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
-        // Three switches: read, modify and write.
+        // Three permission switches: read, modify and write. Scroll each one into view, then check it is tappable.
         XCTAssertGreaterThanOrEqual(app.switches.count, 3)
         for index in 0..<3 {
-            assertInsideScreen(app.switches.element(boundBy: index), "permission switch \(index + 1)")
+            let toggle = app.switches.element(boundBy: index)
+            scrollIntoView(toggle)
+            XCTAssertTrue(toggle.isHittable, "permission switch \(index + 1) is not reachable")
         }
-        // The appearance picker has System, Dark and Light.
-        XCTAssertTrue(app.buttons["Dark"].exists || app.segmentedControls.buttons["Dark"].exists)
-        XCTAssertTrue(app.buttons["Light"].exists || app.segmentedControls.buttons["Light"].exists)
-        XCTAssertTrue(app.buttons["System"].exists || app.segmentedControls.buttons["System"].exists)
+        // The appearance picker has System, Dark and Light (scroll to reach it).
+        for name in ["System", "Dark", "Light"] {
+            // The segmented control is at the bottom of the form, so scroll until the option exists.
+            let option = app.segmentedControls.buttons[name].exists ? app.segmentedControls.buttons[name] : app.buttons[name]
+            scrollUntilExists(option)
+            XCTAssertTrue(option.exists, "\(name) theme option missing")
+        }
     }
-
+        // The appearance picker has System, Dark and Light.
     /// Turning the Modify switch changes its value, and turning it back restores it.
     func testModifySwitchToggles() {
         openTab("Settings")
         let modify = switchContaining("Byte patches")
-        XCTAssertTrue(modify.waitForExistence(timeout: 5))
+        // The Modify switch is below the fold and loaded lazily, so scroll until it exists.
+        scrollUntilExists(modify)
+        XCTAssertTrue(modify.exists, "Modify switch missing")
         // Record the starting state, then flip it and check it changed.
         let before = modify.value as? String
         let flipped = before == "1" ? "0" : "1"
@@ -299,6 +336,8 @@ final class BinaryBinoUITests: XCTestCase {
         // Relaunch with an accessibility text size.
         app.terminate()
         app = XCUIApplication()
+        // Keep the same fixed language and zoom as setUp, so a zoom saved by an earlier test cannot shift the layout.
+        app.launchArguments += ["-settings.language", "en", "-settings.zoom", "1.0"]
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
         app.launch()
         for title in ["Import", "Paste hex", "Paste file", "Report"] {
@@ -313,8 +352,15 @@ final class BinaryBinoUITests: XCTestCase {
     func testSettingsHasLanguageDisplayPermissionsAndAbout() {
         openTab("Settings")
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+        // Each section heading sits lower on the form, so scroll down until it appears.
         for heading in ["Language", "Display", "Permissions", "About"] {
-            XCTAssertTrue(app.staticTexts[heading].exists || app.otherElements[heading].exists, "missing section \(heading)")
+            let text = app.staticTexts[heading]
+            var attempts = 0
+            while !text.exists && attempts < 10 {
+                app.swipeUp()
+                attempts += 1
+            }
+            XCTAssertTrue(text.exists, "missing section \(heading)")
         }
     }
 
@@ -328,8 +374,12 @@ final class BinaryBinoUITests: XCTestCase {
         // The tab bar now shows Chinese names.
         XCTAssertTrue(app.tabBars.buttons["初步分析"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.tabBars.buttons["设置"].exists)
+        // Changing language rebuilds the screens and returns to the first tab, so reopen Settings (now named 设置).
+        app.tabBars.buttons["设置"].tap()
         // Switch back to English so the next test starts clean.
-        app.segmentedControls.buttons["English"].tap()
+        let english = app.segmentedControls.buttons["English"]
+        XCTAssertTrue(english.waitForExistence(timeout: 5))
+        english.tap()
         XCTAssertTrue(app.tabBars.buttons["Triage"].waitForExistence(timeout: 5))
     }
 

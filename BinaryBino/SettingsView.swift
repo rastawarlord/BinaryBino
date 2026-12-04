@@ -14,6 +14,8 @@ struct SettingsView: View {
     @Bindable var settings: AppSettings
     /// SwiftUI action that opens a web address or a system settings page.
     @Environment(\.openURL) private var openURL
+    /// Temporary diagnostic log file that the share button sends (AirDrop, Mail, Files, Feedback).
+    @State private var diagnosticsURL: URL?
 
     /// Screen layout.
     var body: some View {
@@ -41,6 +43,8 @@ struct SettingsView: View {
                             Text(L(mode.label)).tag(mode)
                         }
                     }
+                    // Segmented control so System, Dark and Light are all visible without opening a menu.
+                    .pickerStyle(.segmented)
                     // Font family for the whole app.
                     Picker(L("Font"), selection: $settings.font) {
                         // One option per font family.
@@ -143,6 +147,25 @@ struct SettingsView: View {
                     }
                 }
 
+                // MARK: Diagnostics
+                Section(L("Diagnostics")) {
+                    // What the log contains and what it does not.
+                    Text(L("Send a diagnostic log to yourself or to Apple Feedback. The log has no file contents and no personal data."))
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                    if guardrails.canWriteExports, let url = diagnosticsURL {
+                        // Share sheet: AirDrop, Mail, Save to Files, and any other app.
+                        ShareLink(item: url) {
+                            Label(L("Share diagnostic log"), systemImage: "square.and.arrow.up")
+                        }
+                    } else {
+                        // Write is off: the log is not shared and nothing leaves the app.
+                        Text(L("Turn on Write to share the log."))
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
                 // MARK: About
                 AboutSection()
             }
@@ -152,9 +175,56 @@ struct SettingsView: View {
             // Centred title in the bar, matching the other screens.
             .navigationTitle(L("Settings"))
             .navigationBarTitleDisplayMode(.inline)
+            // Build the diagnostic file when the screen opens and whenever the log grows.
+            .onAppear { refreshDiagnostics() }
+            .onChange(of: guardrails.auditLog.count) { _, _ in refreshDiagnostics() }
         }
     }
+
+    /// Writes the current diagnostic text to a temporary file and remembers its URL for the share button.
+    private func refreshDiagnostics() {
+        // Temporary file in the app's own cache area; it is replaced on every refresh.
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("BinaryBino-diagnostics.txt")
+        // Write atomically so the share sheet never reads a partly written file.
+        try? diagnosticsText(settings: settings, guardrails: guardrails).write(to: url, atomically: true, encoding: .utf8)
+        // Keep the URL for the ShareLink.
+        diagnosticsURL = url
+    }
 }
+
+/// Builds the diagnostic log: app and system versions, settings, permission switches and the audit log.
+/// It never includes file names, file contents, paths or personal data.
+/// - Parameters:
+///   - settings: the saved settings to record.
+///   - guardrails: the permission switches and the audit log to record.
+/// - Returns: a plain-text log, one fact per line.
+func diagnosticsText(settings: AppSettings, guardrails: GuardrailManager) -> String {
+    // Read the app version and build number from the bundle.
+    let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown"
+    let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown"
+    // Start the log with a title and the time it was made.
+    var lines: [String] = ["BinaryBino diagnostic log"]
+    lines.append("created: \(Date().formatted(.iso8601))")
+    // App and system identification.
+    lines.append("app: \(version) (build \(build))")
+    lines.append("system: \(UIDevice.current.systemName) \(UIDevice.current.systemVersion)")
+    lines.append("device class: \(UIDevice.current.model)")
+    // Settings in effect when the log was made.
+    lines.append("settings: language=\(settings.language.rawValue) font=\(settings.font.rawValue) textSizeIndex=\(settings.textSizeIndex) zoom=\(String(format: "%.2f", settings.zoom)) bold=\(settings.boldText) highContrast=\(settings.highContrast) reduceMotion=\(settings.reduceMotion)")
+    // Permission switches.
+    lines.append("permissions: read=\(guardrails.canReadFiles) modify=\(guardrails.canModifyEntries) write=\(guardrails.canWriteExports)")
+    // Every audit entry, oldest first.
+    lines.append("audit entries: \(guardrails.auditLog.count)")
+    for entry in guardrails.auditLog {
+        // Outcome, operation and the permission that decided it.
+        lines.append("\(entry.timestamp.formatted(.iso8601))  \(entry.allowed ? "ALLOW" : "BLOCK")  \(entry.action.rawValue)  (\(entry.permission.rawValue))")
+    }
+    // Statement of what the log leaves out.
+    lines.append("note: no file names, file contents, paths or personal data are included.")
+    // One line per fact, with a final newline.
+    return lines.joined(separator: "\n") + "\n"
+}
+
 
 /// The About section: why the app exists, how to use it, and ideas for better usability.
 struct AboutSection: View {
