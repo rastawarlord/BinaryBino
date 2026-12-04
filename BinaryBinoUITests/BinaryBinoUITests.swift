@@ -385,16 +385,16 @@ final class BinaryBinoUITests: XCTestCase {
         openTab("Settings")
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
         // A block heading from each of two groups, so we can tell which group is open.
-        let startHereBlock = app.staticTexts["What BinaryBino is"]
+        let startHereBlock = app.staticTexts["Opening a group"]
         let userGuideBlock = app.staticTexts["Triage: the file summary"]
         // Open "Start here": its first block appears.
         let startHere = app.buttons["Start here"]
-        scrollUntil(startHere)
+        scrollUntilTappable(startHere)
         startHere.tap()
         XCTAssertTrue(startHereBlock.waitForExistence(timeout: 3), "Start here did not open")
         // Open "User guide": it opens, and "Start here" closes.
         let userGuide = app.buttons["User guide"]
-        scrollUntil(userGuide)
+        scrollUntilTappable(userGuide)
         userGuide.tap()
         XCTAssertTrue(userGuideBlock.waitForExistence(timeout: 3), "User guide did not open")
         XCTAssertFalse(startHereBlock.exists, "Start here stayed open next to User guide")
@@ -405,10 +405,66 @@ final class BinaryBinoUITests: XCTestCase {
         XCTAssertFalse(userGuideBlock.waitForExistence(timeout: 2), "User guide stayed open after a tap outside it")
     }
 
+    /// Tapping an open About heading closes it again.
+    func testAboutGroupClosesWhenItsHeadingIsTappedAgain() {
+        openTab("Settings")
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+        // A block heading that only shows while "Start here" is open.
+        let block = app.staticTexts["Opening a group"]
+        // Open "Start here".
+        let heading = app.buttons["Start here"]
+        scrollUntilTappable(heading)
+        heading.tap()
+        XCTAssertTrue(block.waitForExistence(timeout: 3), "Start here did not open")
+        // Tap the same heading again: the group closes and its text goes away.
+        // Look the heading up again, because the page may have moved after it opened.
+        let headingAgain = app.buttons["Start here"]
+        scrollUntilTappable(headingAgain)
+        headingAgain.tap()
+        // waitForExistence would return true at once while the text is still there, so wait for it to disappear instead.
+        XCTAssertTrue(waitUntilGone(block, timeout: 3), "Start here stayed open after its heading was tapped again")
+    }
+
+    /// Waits until the element leaves the accessibility tree, and reports whether it did in time.
+    private func waitUntilGone(_ element: XCUIElement, timeout: TimeInterval) -> Bool {
+        // A predicate expectation is fulfilled when `exists` becomes false.
+        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: element)
+        // Wait up to the timeout and report whether the expectation was met.
+        return XCTWaiter().wait(for: [gone], timeout: timeout) == .completed
+    }
+
+    /// With a group open, the whole Settings page still scrolls back up to the sections above About.
+    func testOpenAboutGroupLetsThePageScrollUp() {
+        openTab("Settings")
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+        // Open "Start here" at the bottom of the page.
+        let heading = app.buttons["Start here"]
+        scrollUntilTappable(heading)
+        heading.tap()
+        // Swipe down (the page moves up) until the Diagnostics section, which sits above About, comes into view.
+        let diagnostics = app.staticTexts["Diagnostics"]
+        var attempts = 0
+        while !diagnostics.exists && attempts < 20 {
+            app.swipeDown()
+            attempts += 1
+        }
+        XCTAssertTrue(diagnostics.exists, "The page did not scroll up past the open About group")
+    }
+
     /// Scrolls the Settings form until the element is on screen (or the attempts run out).
     private func scrollUntil(_ element: XCUIElement) {
         var attempts = 0
         while !element.exists && attempts < 14 {
+            app.swipeUp()
+            attempts += 1
+        }
+    }
+
+    /// Scrolls the Settings form until the element is fully on screen and can be tapped.
+    /// An element can exist just below the visible area, where a tap would land on the tab bar instead.
+    private func scrollUntilTappable(_ element: XCUIElement) {
+        var attempts = 0
+        while !(element.exists && element.isHittable) && attempts < 14 {
             app.swipeUp()
             attempts += 1
         }

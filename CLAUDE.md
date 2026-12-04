@@ -12,6 +12,7 @@
   3. **Unrestricted Runtime Guardrails:** The user controls **Read**, **Modify**, and **Write/Export** permissions via instant toggles with **zero biometric/Face ID/passcode friction**.
   4. **Minimalist Adaptive UI:** Default dark-mode utility aesthetic with a seamless manual toggle for Light Mode and System Mode.
   5. **Verbose Line-by-Line Documentation:** Every single line of code must be commented explaining *what* it does and *why* it exists so the author can study the codebase later.
+  6. **Free or Open-Source Resources Only:** Every resource used in this project (tools, packages, SDKs, skills, fonts, icons, images, models, MCP servers, hosted services) must be free, MIT licensed, or open source. Check the license before adding anything. Paid, premium, closed-source, or unclear-license resources need the user's approval first. Never buy credits, upgrade a plan, or add a payment method to unlock a resource.
 
 ---
 

@@ -395,16 +395,13 @@ struct AboutDisclosure<Content: View>: View {
     var body: some View {
         // DisclosureGroup draws the arrow and the heading; VoiceOver announces whether the topic is open or closed.
         DisclosureGroup(isExpanded: isExpanded) {
-            // A scrolling box with a height limit: long topics scroll inside the box and the rest of the screen stays put.
-            ScrollView {
-                content()
-                    // Keep the text off the box edges.
-                    .padding(.vertical, 4)
-                    // Let the text fill the box width.
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            // Up to about 420 points tall, so a lot of text fits inside the box.
-            .frame(maxHeight: 420)
+            // The text sits directly in the form, so the whole Settings page scrolls past it.
+            // (A second scroll view here would catch the swipes and stop the page from scrolling up.)
+            content()
+                // Keep the text off the box edges.
+                .padding(.vertical, 4)
+                // Let the text fill the row width.
+                .frame(maxWidth: .infinity, alignment: .leading)
         } label: {
             // The heading uses the headline style, so it scales with Dynamic Type.
             Text(title)
