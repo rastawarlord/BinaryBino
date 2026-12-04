@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Property list (XML) that tells iOS which kinds of files this app can receive.
+     Only the keys needed for receiving arbitrary binaries are included, to keep the app minimal. -->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- CFBundleExecutable: the name of the compiled program inside the .app bundle. $(EXECUTABLE_NAME) is filled in by Xcode at build time. -->
+	<key>CFBundleExecutable</key>
+	<string>$(EXECUTABLE_NAME)</string>
+	<!-- CFBundleIdentifier: the unique reverse-DNS id iOS uses to install and launch the app. Filled from the target's PRODUCT_BUNDLE_IDENTIFIER. -->
+	<key>CFBundleIdentifier</key>
+	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+	<!-- CFBundleName: short display name. Filled from the target's product name. -->
+	<key>CFBundleName</key>
+	<string>$(PRODUCT_NAME)</string>
+	<!-- CFBundlePackageType: APPL = this bundle is an application (as opposed to a framework or plug-in). -->
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<!-- CFBundleShortVersionString: the user-visible version, filled from MARKETING_VERSION. -->
+	<key>CFBundleShortVersionString</key>
+	<string>$(MARKETING_VERSION)</string>
+	<!-- CFBundleVersion: the build number, filled from CURRENT_PROJECT_VERSION. -->
+	<key>CFBundleVersion</key>
+	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<!-- UILaunchScreen: an empty dict tells iOS to use a plain default launch screen (no storyboard needed). -->
+	<key>UILaunchScreen</key>
+	<dict/>
+	<!-- CFBundleDocumentTypes: a list of document "kinds" this app claims to open.
+	     iOS uses it to show BinaryBino in the "Open in…" / Share Sheet menu for files in Files, Mail, AirDrop, etc. -->
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<!-- Human-readable name shown in some system UI. -->
+			<key>CFBundleTypeName</key>
+			<string>Binary Blob</string>
+			<!-- Viewer = we open the file to read it; we never claim to own or rewrite the original. -->
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<!-- Alternate = offered as an alternative app, not the default; keeps us from hijacking other file types. -->
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<!-- Uniform Type Identifiers this entry accepts.
+			     public.data = any raw bytes; public.item = any file at all.
+			     Together they accept files WITHOUT an extension (ELF, raw firmware, etc.). -->
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.data</string>
+				<string>public.item</string>
+			</array>
+		</dict>
+	</array>
+</dict>
+</plist>
