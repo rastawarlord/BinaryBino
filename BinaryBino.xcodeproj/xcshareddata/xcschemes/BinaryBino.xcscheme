@@ -7,6 +7,16 @@
             <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="A1000004" BuildableName="BinaryBino.app" BlueprintName="BinaryBino" ReferencedContainer="container:BinaryBino.xcodeproj"/>
          </BuildActionEntry>
       </BuildActionEntries>
+      <!-- Runs after all targets are built, so the UI test runner's Info.plist already exists and Xcode's copy is finished. -->
+      <PostActions>
+         <ExecutionAction ActionType="Xcode.IDEStandardExecutionActionsCore.ExecutionActionType.ShellScriptAction">
+            <ActionContent title="Patch UI test runner icon" scriptText="/bin/sh &quot;${SRCROOT}/scripts/patch-runner-icon.sh&quot;&#10;" shellToInvoke="/bin/sh">
+               <EnvironmentBuildable>
+                  <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="A1000030" BuildableName="BinaryBinoUITests.xctest" BlueprintName="BinaryBinoUITests" ReferencedContainer="container:BinaryBino.xcodeproj"/>
+               </EnvironmentBuildable>
+            </ActionContent>
+         </ExecutionAction>
+      </PostActions>
    </BuildAction>
    <TestAction buildConfiguration="Debug" selectedDebuggerIdentifier="Xcode.DebuggerFoundation.Debugger.LLDB" selectedLauncherIdentifier="Xcode.DebuggerFoundation.Launcher.LLDB" shouldUseLaunchSchemeArgsEnv="YES">
       <Testables>

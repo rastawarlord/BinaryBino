@@ -2,8 +2,9 @@
 # patch-runner-icon.sh
 # Gives the UI test runner app (BinaryBinoUITests-Runner.app) the faded dev icon (AppIconDev).
 # Xcode generates the runner's Info.plist without icon keys, so the home-screen tile falls back
-# to the grey placeholder. This script runs as a build phase of the UI test target, after Xcode
-# has assembled the runner, and does two things:
+# to the grey placeholder. This script runs as a build post-action of the BinaryBino scheme, which
+# starts only after every target is built, so Xcode's own Info.plist copy has already finished.
+# It does two things:
 #   1. copies the compiled asset catalog (which contains AppIconDev) from the test bundle into
 #      the runner's root folder, where iOS looks for icon resources;
 #   2. adds the CFBundleIcons / CFBundleIconName keys to the runner's Info.plist.
@@ -12,9 +13,9 @@
 set -eu
 
 # Path to the runner app that Xcode builds for this UI test target.
-RUNNER="${BUILT_PRODUCTS_DIR}/${TARGET_NAME}-Runner.app"
+RUNNER="${BUILT_PRODUCTS_DIR}/BinaryBinoUITests-Runner.app"
 # Path to the UI test bundle inside the runner. Its Assets.car holds the compiled AppIconDev set.
-XCTEST="${RUNNER}/PlugIns/${TARGET_NAME}.xctest"
+XCTEST="${RUNNER}/PlugIns/BinaryBinoUITests.xctest"
 
 # Skip quietly when the runner or its asset catalog does not exist yet (for example during indexing).
 if [ ! -d "$RUNNER" ] || [ ! -f "$XCTEST/Assets.car" ]; then
