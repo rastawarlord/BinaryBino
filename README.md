@@ -70,3 +70,7 @@ Files shorter than 64 bytes are treated as raw.
 - **Memory:** the whole file is read into memory for hashing. Very large files (hundreds of MB) will work but use RAM.
 - **Patching:** stored as an overlay of changed bytes, so the original is never copied until export.
 - **Verification:** all Swift files typecheck against the iPhoneOS 26.5 SDK. The ARM64 decoder and entropy math were checked on the Mac with 19 test vectors. The UI and file-system permission flow have not been run on a device yet.
+
+## Optional: learn reverse engineering
+
+[docs/learn/RE-WALKTHROUGH.md](docs/learn/RE-WALKTHROUGH.md) explains each step the app takes on a binary and how to repeat it by hand. You can skip it. It starts with a consent notice: only analyze software you own or have written permission to analyze.
