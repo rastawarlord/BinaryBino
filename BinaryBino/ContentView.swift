@@ -611,18 +611,26 @@ struct ContentView: View {
             // Screen 1: file headers, hashes and entropy.
             TriageView(workbench: workbench)
                 .noticeBar(workbench, reduceMotion: settings.reduceMotion)
+                // Zoom only the screen content. The tab bar sits outside the content, so it keeps its size and stays on screen.
+                .scaleEffect(settings.zoom, anchor: .top)
                 .tabItem { Label(L("Triage"), systemImage: "waveform.path.ecg") }
             // Screen 2: hex viewer, strings and ARM64 decoder.
             HexArmView(workbench: workbench)
                 .noticeBar(workbench, reduceMotion: settings.reduceMotion)
+                // Zoom only the screen content. The tab bar sits outside the content, so it keeps its size and stays on screen.
+                .scaleEffect(settings.zoom, anchor: .top)
                 .tabItem { Label(L("Hex & ARM64"), systemImage: "number") }
             // Screen 3: the read-only audit log, with export.
             AuditView(guardrails: workbench.guardrails)
                 .noticeBar(workbench, reduceMotion: settings.reduceMotion)
+                // Zoom only the screen content. The tab bar sits outside the content, so it keeps its size and stays on screen.
+                .scaleEffect(settings.zoom, anchor: .top)
                 .tabItem { Label(L("Audit Log"), systemImage: "list.bullet.rectangle") }
             // Screen 4: Settings holds the Read/Modify/Write permissions and the theme.
             SettingsView(guardrails: workbench.guardrails, appearance: appearance, settings: settings)
                 .noticeBar(workbench, reduceMotion: settings.reduceMotion)
+                // Zoom only the screen content. The tab bar sits outside the content, so it keeps its size and stays on screen.
+                .scaleEffect(settings.zoom, anchor: .top)
                 .tabItem { Label(L("Settings"), systemImage: "gearshape.2") }
         }
         // Force the chosen theme (nil = follow iOS).
@@ -635,8 +643,6 @@ struct ContentView: View {
         .modifier(TextSizeModifier(settings: settings))
         // Bold text switch: asks SwiftUI for the bold legibility weight when on.
         .environment(\.legibilityWeight, settings.boldText ? .bold : .regular)
-        // Whole-layout zoom from the Settings slider; scaling keeps taps on the right spot.
-        .scaleEffect(settings.zoom, anchor: .top)
         // Pinch with two fingers to zoom; the result is clamped and saved by AppSettings.
         .simultaneousGesture(
             MagnifyGesture().onEnded { value in
