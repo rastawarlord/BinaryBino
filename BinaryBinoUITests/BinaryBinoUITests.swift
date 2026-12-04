@@ -249,9 +249,11 @@ final class BinaryBinoUITests: XCTestCase {
         setSwitch(readSwitch, to: "0")
         XCTAssertEqual(readSwitch.value as? String, "0", "Read switch did not turn off")
 
-        // Try to paste hex.
+        // Try to paste hex. Wait for the button first: the tab switch can finish after the tap would otherwise fire.
         openTab("Triage")
-        app.buttons["action-Paste hex"].tap()
+        let pasteHex = app.buttons["action-Paste hex"]
+        XCTAssertTrue(pasteHex.waitForExistence(timeout: 10), "Paste hex button did not appear on Triage")
+        pasteHex.tap()
 
         // The terminal-style banner shows the reason.
         let banner = app.otherElements["noticeBanner"]
