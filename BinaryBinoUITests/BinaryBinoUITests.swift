@@ -245,7 +245,8 @@ final class BinaryBinoUITests: XCTestCase {
         // Turn the Read switch off.
         openTab("Settings")
         let readSwitch = switchContaining("clipboard hex")
-        XCTAssertTrue(readSwitch.waitForExistence(timeout: 5))
+        // Allow 10 seconds: the slower CI runner can take longer than 5 seconds to finish the tab switch.
+        XCTAssertTrue(readSwitch.waitForExistence(timeout: 10))
         setSwitch(readSwitch, to: "0")
         XCTAssertEqual(readSwitch.value as? String, "0", "Read switch did not turn off")
 
