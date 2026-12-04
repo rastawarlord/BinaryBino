@@ -611,26 +611,26 @@ struct ContentView: View {
             // Screen 1: file headers, hashes and entropy.
             TriageView(workbench: workbench)
                 .noticeBar(workbench, reduceMotion: settings.reduceMotion)
-                // Zoom only the screen content. The tab bar sits outside the content, so it keeps its size and stays on screen.
-                .scaleEffect(settings.zoom, anchor: .top)
+                // Zoom the screen content so it reflows to the screen width. The tab bar sits outside it, so it is unaffected.
+                .modifier(ZoomFitModifier(zoom: settings.zoom))
                 .tabItem { Label(L("Triage"), systemImage: "waveform.path.ecg") }
             // Screen 2: hex viewer, strings and ARM64 decoder.
             HexArmView(workbench: workbench)
                 .noticeBar(workbench, reduceMotion: settings.reduceMotion)
-                // Zoom only the screen content. The tab bar sits outside the content, so it keeps its size and stays on screen.
-                .scaleEffect(settings.zoom, anchor: .top)
+                // Zoom the screen content so it reflows to the screen width. The tab bar sits outside it, so it is unaffected.
+                .modifier(ZoomFitModifier(zoom: settings.zoom))
                 .tabItem { Label(L("Hex & ARM64"), systemImage: "number") }
             // Screen 3: the read-only audit log, with export.
             AuditView(guardrails: workbench.guardrails)
                 .noticeBar(workbench, reduceMotion: settings.reduceMotion)
-                // Zoom only the screen content. The tab bar sits outside the content, so it keeps its size and stays on screen.
-                .scaleEffect(settings.zoom, anchor: .top)
+                // Zoom the screen content so it reflows to the screen width. The tab bar sits outside it, so it is unaffected.
+                .modifier(ZoomFitModifier(zoom: settings.zoom))
                 .tabItem { Label(L("Audit Log"), systemImage: "list.bullet.rectangle") }
             // Screen 4: Settings holds the Read/Modify/Write permissions and the theme.
             SettingsView(guardrails: workbench.guardrails, appearance: appearance, settings: settings)
                 .noticeBar(workbench, reduceMotion: settings.reduceMotion)
-                // Zoom only the screen content. The tab bar sits outside the content, so it keeps its size and stays on screen.
-                .scaleEffect(settings.zoom, anchor: .top)
+                // Zoom the screen content so it reflows to the screen width. The tab bar sits outside it, so it is unaffected.
+                .modifier(ZoomFitModifier(zoom: settings.zoom))
                 .tabItem { Label(L("Settings"), systemImage: "gearshape.2") }
         }
         // Force the chosen theme (nil = follow iOS).
@@ -809,6 +809,33 @@ struct NoticeBanner: View {
         .accessibilityElement(children: .contain)
         // UI tests look for this identifier.
         .accessibilityIdentifier("noticeBanner")
+    }
+}
+
+// MARK: - Zoom that reflows to the screen width
+
+/// Zooms a screen's content without cutting off its edges.
+/// Plain scaling enlarges the finished layout, so at 113% the sides fall off the screen.
+/// This lays the content out in a box that is `zoom` times narrower and shorter, then enlarges
+/// it back to the full screen. The text and buttons reflow to fit, and the tab bar is not touched.
+struct ZoomFitModifier: ViewModifier {
+    /// The zoom factor from Settings: 1.0 is normal size, 1.6 is 160%.
+    let zoom: Double
+
+    /// Wraps the content in a geometry reader so it knows the available screen size.
+    func body(content: Content) -> some View {
+        // GeometryReader gives the size of the area this screen is allowed to use (below the nav bar, above the tab bar).
+        GeometryReader { geo in
+            content
+                // Lay the content out in a box that is smaller by the zoom factor, so it wraps to fit that narrower width.
+                .frame(width: geo.size.width / zoom, height: geo.size.height / zoom)
+                // Enlarge the laid-out result by the zoom factor, anchored at the top-left corner.
+                .scaleEffect(zoom, anchor: .topLeading)
+                // Give the enlarged result the full screen size again, so it fills the area exactly.
+                .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
+                // Cut off anything that still extends past the area, so it cannot overlap the tab bar.
+                .clipped()
+        }
     }
 }
 
@@ -1145,7 +1172,8 @@ struct HexRow: View {
         return HStack(alignment: .top, spacing: 10) {
             // Offset column, eight hex digits, zero-padded.
             Text(String(format: "%08lX", start))
-                .font(.system(size: 11, design: .monospaced))
+                // A caption-style monospaced font grows with the user's Dynamic Type setting, unlike a fixed 11 pt size.
+                .font(.system(.caption, design: .monospaced))
                 // Terminal blue for addresses.
                 .foregroundStyle(Ansi.blue)
             // Hex bytes, each individually tappable.
@@ -1154,16 +1182,22 @@ struct HexRow: View {
                     // Absolute file offset of this byte.
                     let offset = start + col
                     Text(String(format: "%02X", workbench.byte(at: offset)))
-                        .font(.system(size: 11, design: .monospaced))
+                        // A caption-style monospaced font grows with the user's Dynamic Type setting.
+                        .font(.system(.caption, design: .monospaced))
                         // Yellow marks bytes changed by a committed patch; plain terminal green otherwise.
                         .foregroundStyle(workbench.isPatched(offset) ? Ansi.yellow : Ansi.green)
+                        // Read the byte to VoiceOver as its offset and value, for example "Byte 00000010: 7F".
+                        .accessibilityLabel("\(L("Byte")) \(String(format: "%08lX", offset)): \(String(format: "%02X", workbench.byte(at: offset)))")
+                        // Tell VoiceOver this byte can be activated, so it is announced as a button.
+                        .accessibilityAddTraits(.isButton)
                         // Tap opens the editor for this byte.
                         .onTapGesture { onTap(offset) }
                 }
             }
             // ASCII column: printable characters shown, everything else a dot, in terminal cyan.
             Text(asciiPreview(start: start, count: inRow))
-                .font(.system(size: 11, design: .monospaced))
+                // A caption-style monospaced font grows with the user's Dynamic Type setting.
+                .font(.system(.caption, design: .monospaced))
                 .foregroundStyle(Ansi.cyan)
         }
     }

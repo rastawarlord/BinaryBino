@@ -36,6 +36,8 @@ enum Localizer {
 
     /// English key -> Simplified Chinese text. Every key must equal the English text used in the views.
     static let chinese: [String: String] = [
+        // Spoken by VoiceOver before each hex byte's offset and value.
+        "Byte": "字节",
         // MARK: Tabs
         "Triage": "初步分析",                       // Name of the first tab (file summary).
         "Hex & ARM64": "十六进制与 ARM64",          // Name of the second tab (hex viewer and decoder).
