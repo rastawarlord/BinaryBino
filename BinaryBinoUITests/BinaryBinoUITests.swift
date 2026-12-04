@@ -364,23 +364,54 @@ final class BinaryBinoUITests: XCTestCase {
         }
     }
 
-    /// Each About topic starts closed, and tapping its heading opens it to show more text.
-    func testAboutTopicOpensWhenTapped() {
+    /// The About section has exactly four groups, each a heading that opens and closes.
+    func testAboutHasFourGroups() {
         openTab("Settings")
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
-        // The topic headings sit near the bottom of the form, so scroll until this one is visible.
-        let heading = app.buttons["How to use it"]
+        // Scroll down through the form until each group heading is on screen.
+        for group in ["Start here", "User guide", "Troubleshooting and tips", "Documentation and developer"] {
+            let heading = app.buttons[group]
+            var attempts = 0
+            while !heading.exists && attempts < 14 {
+                app.swipeUp()
+                attempts += 1
+            }
+            XCTAssertTrue(heading.exists, "\(group) group missing from About")
+        }
+    }
+
+    /// Only one About group is open at a time, and a tap outside the open group closes it.
+    func testOneAboutGroupOpensAtATimeAndOutsideTapCloses() {
+        openTab("Settings")
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+        // A block heading from each of two groups, so we can tell which group is open.
+        let startHereBlock = app.staticTexts["What BinaryBino is"]
+        let userGuideBlock = app.staticTexts["Triage: the file summary"]
+        // Open "Start here": its first block appears.
+        let startHere = app.buttons["Start here"]
+        scrollUntil(startHere)
+        startHere.tap()
+        XCTAssertTrue(startHereBlock.waitForExistence(timeout: 3), "Start here did not open")
+        // Open "User guide": it opens, and "Start here" closes.
+        let userGuide = app.buttons["User guide"]
+        scrollUntil(userGuide)
+        userGuide.tap()
+        XCTAssertTrue(userGuideBlock.waitForExistence(timeout: 3), "User guide did not open")
+        XCTAssertFalse(startHereBlock.exists, "Start here stayed open next to User guide")
+        // Tap a control outside the About groups: User guide closes.
+        let outside = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Only analyse software")).firstMatch
+        scrollUntil(outside)
+        outside.tap()
+        XCTAssertFalse(userGuideBlock.waitForExistence(timeout: 2), "User guide stayed open after a tap outside it")
+    }
+
+    /// Scrolls the Settings form until the element is on screen (or the attempts run out).
+    private func scrollUntil(_ element: XCUIElement) {
         var attempts = 0
-        while !heading.exists && attempts < 12 {
+        while !element.exists && attempts < 14 {
             app.swipeUp()
             attempts += 1
         }
-        XCTAssertTrue(heading.exists, "How to use it topic missing")
-        // Count the text on screen while the topic is closed.
-        let closedCount = app.staticTexts.count
-        heading.tap()
-        // Opening the topic reveals more text than before.
-        XCTAssertGreaterThan(app.staticTexts.count, closedCount, "How to use it did not open")
     }
 
     /// Switching to Chinese relabels the tabs, and switching back restores English.

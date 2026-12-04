@@ -3,6 +3,7 @@
 // status, and an About section (why the app exists, how to use it, ideas for making it easier to use).
 
 import SwiftUI   // Provides Form, Section, Toggle, Picker, Slider and openURL.
+import UIKit     // Provides UIView and UITapGestureRecognizer for the window tap listener.
 
 /// The Settings screen. It shows every choice the user can change.
 struct SettingsView: View {
@@ -16,6 +17,10 @@ struct SettingsView: View {
     @Environment(\.openURL) private var openURL
     /// Temporary diagnostic log file that the share button sends (AirDrop, Mail, Files, Feedback).
     @State private var diagnosticsURL: URL?
+    /// The About topic that is open, or nil. Only one topic can be open at a time.
+    @State private var openAboutTopic: AboutTopic?
+    /// The screen area of each About topic, reported up from AboutDisclosure.
+    @State private var aboutRegions: [AboutTopic: CGRect] = [:]
 
     /// Screen layout.
     var body: some View {
@@ -167,11 +172,24 @@ struct SettingsView: View {
                 }
 
                 // MARK: About
-                AboutSection()
+                AboutSection(openTopic: $openAboutTopic)
             }
             // Let our background show through the grouped form.
             .scrollContentBackground(.hidden)
             .background(Theme.background)
+            // Keep the About topic areas up to date as the form scrolls and the boxes open and close.
+            .onPreferenceChange(AboutRegionKey.self) { aboutRegions = $0 }
+            // A tap outside every About group closes the open one. The listener sees taps without taking them away from controls.
+            .background(
+                WindowTapReporter { location in
+                    // Nothing to close when no group is open.
+                    guard openAboutTopic != nil else { return }
+                    // Is the tap inside any About group's area (its heading or its open box)?
+                    let insideTopic = aboutRegions.values.contains { $0.contains(location) }
+                    // Close the open group only when the tap was outside every group.
+                    if !insideTopic { openAboutTopic = nil }
+                }
+            )
             // Centred title in the bar, matching the other screens.
             .navigationTitle(L("Settings"))
             .navigationBarTitleDisplayMode(.inline)
@@ -226,84 +244,370 @@ func diagnosticsText(settings: AppSettings, guardrails: GuardrailManager) -> Str
 }
 
 
-/// The About section: why the app exists, how to use it, and ideas for better usability.
-struct AboutSection: View {
+/// The four groups in the About section. Only one group can be open at a time.
+enum AboutTopic: Hashable {
+    /// What the app is, the warning, and the first steps.
+    case startHere
+    /// Screen-by-screen instructions with examples.
+    case userGuide
+    /// Fixes for common problems, and tips for reading the screen.
+    case troubleshooting
+    /// Project documents, developer facts and ideas for later versions.
+    case documentation
+}
+
+/// Reports the screen area each About topic takes up (its heading and, when open, its box).
+/// SettingsView uses these areas to tell a tap inside a topic from a tap outside every topic.
+struct AboutRegionKey: PreferenceKey {
+    /// No topic reported yet.
+    static var defaultValue: [AboutTopic: CGRect] = [:]
+    /// Merge each topic's area into the collected areas.
+    static func reduce(value: inout [AboutTopic: CGRect], nextValue: () -> [AboutTopic: CGRect]) {
+        // Keep every topic's latest area.
+        value.merge(nextValue()) { _, latest in latest }
+    }
+}
+
+/// One titled part of a group. Its heading is bold; its lines are the text under it.
+struct AboutBlock: Identifiable {
+    /// The heading shown in bold above the lines.
+    let heading: String
+    /// The paragraphs or steps under the heading, one per line.
+    let lines: [String]
+    /// Identifier for SwiftUI lists: the heading is unique within a group.
+    var id: String { heading }
+}
+
+/// Shows the list of lines for one block: a bold heading, then one paragraph per line.
+struct AboutBlockView: View {
+    /// The block to show.
+    let block: AboutBlock
+
     var body: some View {
-        // One section; each topic is a heading that opens and closes, so the list stays short as it grows.
+        VStack(alignment: .leading, spacing: 6) {
+            // The bold heading for this part of the group.
+            Text(L(block.heading))
+                .font(.subheadline.bold())
+            // Each paragraph or step as its own text, so VoiceOver reads them one at a time.
+            ForEach(block.lines, id: \.self) { line in
+                Text(L(line))
+                    .font(.footnote)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
+/// The About section: a warning, then four expandable groups. Opening one group closes the others.
+struct AboutSection: View {
+    /// The group that is open, or nil when all are closed. Owned by SettingsView so it can close the group on an outside tap.
+    @Binding var openTopic: AboutTopic?
+
+    var body: some View {
+        // One section with exactly four groups, so the About list stays short however much text each group holds.
         Section(L("About")) {
-            // Warning: always visible above the topics, as the project requires.
+            // Warning: always visible above the groups, as the project requires.
             Text(L(AboutText.warning))
                 .font(.footnote.bold())
                 .foregroundStyle(Ansi.yellow)
-            // Why the app exists. Collapsed by default to save space.
-            AboutDisclosure(title: L("Why BinaryBino exists")) {
-                Text(L(AboutText.why))
-                    .font(.footnote)
-            }
-            // How to use it, including navigation and each way to bring in a file. Collapsed by default.
-            AboutDisclosure(title: L("How to use it")) {
-                ForEach(AboutText.howToUse, id: \.self) { paragraph in
-                    Text(L(paragraph)).font(.footnote)
+            // Group 1: what the app is and how to start.
+            AboutDisclosure(topic: .startHere, title: L("Start here"), openTopic: $openTopic) {
+                ForEach(AboutText.startHere) { block in
+                    AboutBlockView(block: block)
                 }
             }
-            // Ideas to make the app easier to use. Collapsed by default.
-            AboutDisclosure(title: L("Ways to make it easier to use")) {
-                ForEach(AboutText.ideas, id: \.self) { idea in
-                    Text(L(idea)).font(.footnote)
+            // Group 2: each screen, step by step.
+            AboutDisclosure(topic: .userGuide, title: L("User guide"), openTopic: $openTopic) {
+                ForEach(AboutText.userGuide) { block in
+                    AboutBlockView(block: block)
+                }
+            }
+            // Group 3: fixes and tips.
+            AboutDisclosure(topic: .troubleshooting, title: L("Troubleshooting and tips"), openTopic: $openTopic) {
+                ForEach(AboutText.troubleshooting) { block in
+                    AboutBlockView(block: block)
+                }
+            }
+            // Group 4: project documents, developer facts and ideas.
+            AboutDisclosure(topic: .documentation, title: L("Documentation and developer"), openTopic: $openTopic) {
+                ForEach(AboutText.documentation) { block in
+                    AboutBlockView(block: block)
                 }
             }
         }
     }
 }
 
-/// One expandable About topic: a heading that opens to reveal its text. Collapsed when the screen first appears.
+/// One expandable About topic. Opening it closes whichever other topic was open.
 struct AboutDisclosure<Content: View>: View {
+    /// Which topic this is, so the shared open-topic value can name it.
+    let topic: AboutTopic
     /// The heading shown while the topic is closed.
     let title: String
+    /// The topic that is open right now (nil when none is). Shared by every topic in the section.
+    @Binding var openTopic: AboutTopic?
     /// The text revealed when the topic is open.
     @ViewBuilder let content: () -> Content
-    /// Whether the topic is open. Starts closed so the About list stays short.
-    @State private var isExpanded = false
+
+    /// Open when this topic is the open one. Opening it makes it the open topic; closing it clears the choice.
+    private var isExpanded: Binding<Bool> {
+        Binding(
+            get: { openTopic == topic },
+            set: { wantsOpen in
+                if wantsOpen {
+                    // Opening this topic replaces whichever other topic was open.
+                    openTopic = topic
+                } else if openTopic == topic {
+                    // Closing the open topic leaves no topic open.
+                    openTopic = nil
+                }
+            }
+        )
+    }
 
     var body: some View {
         // DisclosureGroup draws the arrow and the heading; VoiceOver announces whether the topic is open or closed.
-        DisclosureGroup(isExpanded: $isExpanded) {
-            // Padding above the revealed text separates it from its heading.
-            content()
-                .padding(.top, 4)
+        DisclosureGroup(isExpanded: isExpanded) {
+            // A scrolling box with a height limit: long topics scroll inside the box and the rest of the screen stays put.
+            ScrollView {
+                content()
+                    // Keep the text off the box edges.
+                    .padding(.vertical, 4)
+                    // Let the text fill the box width.
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            // Up to about 420 points tall, so a lot of text fits inside the box.
+            .frame(maxHeight: 420)
         } label: {
             // The heading uses the headline style, so it scales with Dynamic Type.
             Text(title)
                 .font(.headline)
         }
+        // Report this topic's area (heading and open box), so SettingsView can tell taps inside it from outside taps.
+        .background(
+            GeometryReader { geo in
+                Color.clear.preference(key: AboutRegionKey.self, value: [topic: geo.frame(in: .global)])
+            }
+        )
     }
 }
 
 /// The About text. Each string is also the key for its Chinese translation in `Localizer.chinese`.
+/// Each group is a list of blocks; each block has a bold heading and the lines under it.
 enum AboutText {
-    /// Why the app exists.
-    static let why = "BinaryBino is a pocket workbench for looking inside compiled programs (binaries) on your iPhone. It shows the file type, its hashes, how random its bytes look (entropy), its readable strings, and it decodes ARM64 instructions. It has no outside libraries and keeps you in control with Read, Modify and Write switches."
-
-    /// The warning shown with the About text. It is always shown.
+    /// The warning shown above the groups. It is always shown.
     static let warning = "Only analyse software you own or have written permission to analyse. Examining someone else's software without permission can break the law or the licence terms."
 
-    /// Step-by-step help: navigation first, then how to bring files in.
-    static let howToUse: [String] = [
-        "Navigation: the four tabs along the bottom are Triage (file summary), Hex & ARM64 (hex dump, strings and decoder), Audit Log (every allowed or blocked action) and Settings. Tap a tab to open it. Notices slide in above the tab bar; tap × to close one.",
-        "Triage buttons: Import opens the file picker. Paste hex reads hex text from the clipboard. Paste file reads a file copied to the clipboard. Report exports a triage report, which needs Write switched on.",
-        "Uploading files: (1) In the Files app, open the file, tap Share or the share icon, then choose BinaryBino. (2) AirDrop: send the file from a Mac or iPhone, then choose BinaryBino from the Open In or Share list. (3) Web downloads: save the download to Files, then open it with BinaryBino.",
-        "Compressed files: a ZIP or gzip archive is unpacked and only the binary inside it is used. Plain text and images are refused, because this app only analyses binaries.",
-        "Permissions: the Read, Modify and Write switches are in Settings. When a switch is off, the matching action is blocked and recorded in the Audit Log as BLOCK.",
-        "Zoom and text: pinch with two fingers, or use the Zoom and Text size sliders in Settings. Buttons stay tappable at every zoom level.",
+    /// Group 1: what the app is, how the screens fit together, and a first walkthrough.
+    static let startHere: [AboutBlock] = [
+        AboutBlock(heading: "What BinaryBino is", lines: [
+            "BinaryBino is a pocket workbench for looking inside compiled programs, called binaries, on your iPhone. A binary is the machine-code file a compiler produces, for example an app, a command-line tool, a library or a firmware image.",
+            "It shows the file type and the processor it was built for, the hashes that identify it, how random its bytes look (entropy), the readable text inside it (strings), and it decodes ARM64 instructions. It needs no outside libraries.",
+            "You stay in control. Three switches in Settings, Read, Modify and Write, decide what the app may do. Every request is recorded in the Audit Log.",
+        ]),
+        AboutBlock(heading: "The four tabs", lines: [
+            "Triage (the waveform icon): the summary of the loaded file. Use it first.",
+            "Hex & ARM64 (the # icon): the raw bytes, the readable strings and the instruction decoder.",
+            "Audit Log (the list icon): every allowed or blocked action, newest first.",
+            "Settings (the gear icon): language, look, text size, zoom, the three switches and this About section.",
+            "To open a tab, tap its icon at the bottom of the screen. The tab you are on is shown in green.",
+        ]),
+        AboutBlock(heading: "Your first analysis, step by step", lines: [
+            "Step 1. Open the Triage tab.",
+            "Step 2. Make sure the Read switch is on. Open Settings, find Read: bring bytes in, and check that its switch is green. Go back to Triage when you are done.",
+            "Step 3. Tap Import. The iPhone file picker opens.",
+            "Step 4. Find the file in Files, for example in On My iPhone or iCloud Drive, and tap it. Only analyse a file you are allowed to examine.",
+            "Step 5. Triage now shows three cards: Header (file size, format, processor, bitness, byte order, magic bytes and the SHA-256 hash), Entropy (the strip of blocks) and Analyst notes.",
+            "Step 6. Tap Hex & ARM64 to look at the raw bytes, the strings and the decoder.",
+            "Example. You import a small command-line tool you wrote yourself. The Header card says its format and processor. The Entropy card gives a number out of 8.0. Most ordinary code scores well below 7.2; a value of 7.2 or more usually means the file is packed, compressed or encrypted.",
+        ]),
+        AboutBlock(heading: "Four ways to bring a file in", lines: [
+            "1. Import: on Triage, tap Import and pick the file. This is the usual way.",
+            "2. Share Sheet: in the Files app, tap the file, tap the Share icon, then choose BinaryBino. The file opens straight into the app.",
+            "3. AirDrop: send the file from a Mac or another iPhone, then choose BinaryBino from the Open In or Share list.",
+            "4. Paste: copy hex text, or a file, in another app. On Triage, tap Paste hex to read hex text from the clipboard, or Paste file to read a copied file. iOS asks you to allow the paste the first time; tap Allow Paste to continue.",
+            "Archives: a ZIP or gzip archive is unpacked and only the binary inside it is analysed. Plain text and images are refused, because this app only analyses binaries.",
+        ]),
     ]
 
-    /// Ideas for making the app easier to use, suggested for the next round of work.
-    static let ideas: [String] = [
-        "A Share Extension, so BinaryBino appears directly in other apps' Share sheets.",
-        "A recent-files list, so you can reopen a sample without importing it again.",
-        "Search inside the hex view and the strings list.",
-        "A side-by-side hex and decoder layout on iPad.",
-        "Export bookmarks and notes as a JSON file.",
-        "Clearer messages for unsupported files, with the reason and a suggested next step.",
+    /// Group 2: every screen, with the steps for its main jobs and a worked example.
+    static let userGuide: [AboutBlock] = [
+        AboutBlock(heading: "Triage: the file summary", lines: [
+            "Import opens the file picker. Paste hex reads hex text from the clipboard. Paste file reads a file that was copied in another app. Report saves a triage report as a file.",
+            "Report is greyed out until a file is loaded and the Write switch is on. Turn Write on in Settings under Write: send bytes out, then tap Report and choose where to save the file.",
+            "Header card: the file name, size, format (for example Mach-O or ELF), processor (for example ARM64 or x86_64), bitness, byte order, magic bytes and the SHA-256 hash. The hash is a fingerprint: the same file always gives the same hash, so you can recognise a file later.",
+            "Entropy card: the overall number out of 8.0, then one bar per 4 KB block. Red means 7.2 or more (likely packed, compressed or encrypted), amber means 6.0 or more, and grey is lower.",
+            "Analyst notes: the notes you add for this file. Add a note from the Hex tab (see below).",
+        ]),
+        AboutBlock(heading: "Hex & ARM64: the raw bytes", lines: [
+            "The Pane picker at the top switches between three views: Hex, Strings and ARM64.",
+            "Hex: each row shows the offset (the position in the file, in hex) on the left, the bytes in the middle and the matching characters on the right. A dot means the byte is not a printable character.",
+            "Strings: the readable text inside the file. Use it to find messages, file paths, URLs and names that a program uses.",
+            "ARM64: type a 32-bit instruction in hex and tap Decode 64 to see what it means. The decoder covers common instructions such as MOV, B, BL, RET and SVC.",
+            "Example. In the Strings pane you see the text 'Hello' with an offset beside it. Switch to the Hex pane and find that offset to see the exact bytes behind that text.",
+        ]),
+        AboutBlock(heading: "Change a byte, step by step", lines: [
+            "Step 1. Open Settings and turn on Byte patches, notes & saving edits, under Modify: change or annotate. This switch is off by default, so the file cannot change until you turn it on.",
+            "Step 2. Open Hex & ARM64 and tap the byte you want to change. A Byte edit sheet opens for that byte.",
+            "Step 3. Type two hex digits for the new value, then tap Stage patch.",
+            "Step 4. Tap Save edits to keep the change. The byte turns yellow to show it was changed. Tap Done to close the sheet.",
+            "Example. You change the byte at offset 0x10 from 41 to 42. The Audit Log then shows an ALLOW entry for the modify, with the offset.",
+        ]),
+        AboutBlock(heading: "Add a note to a byte", lines: [
+            "Step 1. Turn on Byte patches, notes & saving edits in Settings, as above.",
+            "Step 2. In Hex & ARM64, tap a byte. In the Byte edit sheet, tap Add note, type what you found, and tap Done.",
+            "Step 3. The note is listed under Analyst notes on Triage. Notes are kept by the app and are never written into the binary itself.",
+        ]),
+        AboutBlock(heading: "Audit Log: what happened and why", lines: [
+            "Each row is one request. ALLOW means the app did it. BLOCK means a switch was off and the app refused it.",
+            "Each row shows the action (read, modify or write), the permission that decided it, and the time.",
+            "Export: tap Export to share the whole log as a text file. When the Write switch is off the button says Export blocked. Turn Write on in Settings to export.",
+        ]),
+        AboutBlock(heading: "Settings, one part at a time", lines: [
+            "Language: English or Simplified Chinese (简体中文). The app changes straight away.",
+            "Display: Theme chooses System, Dark or Light. Font chooses the design of the text. Text size is a slider from 1 to 12 that changes all text. Zoom is a slider from 80% to 160%, and you can also pinch the screen. Buttons stay tappable at every zoom level.",
+            "Accessibility: Bold text makes all text heavier. High contrast makes borders and text stronger. Reduce motion turns off the sliding notices.",
+            "Permissions: Read: bring bytes in controls Import, Share Sheet and paste. Modify: change or annotate controls byte patches and notes. Write: send bytes out controls Report and Export.",
+            "Reset settings: puts the language, look, text size, zoom and accessibility choices back to their defaults. It does not delete the loaded file or the Audit Log.",
+        ]),
     ]
+
+    /// Group 3: fixes for the problems people hit most, and tips for reading the screen.
+    static let troubleshooting: [AboutBlock] = [
+        AboutBlock(heading: "Import or Paste does nothing", lines: [
+            "Cause: the Read switch is off, so the request was blocked.",
+            "Step 1. Open Settings. Under Read: bring bytes in, turn on Import, Share Sheet & clipboard hex.",
+            "Step 2. Go back to Triage and try again. The Audit Log shows ALLOW for the new request.",
+        ]),
+        AboutBlock(heading: "Report is greyed out", lines: [
+            "Cause: no file is loaded, or the Write switch is off.",
+            "Step 1. Load a file first, using Import or one of the other ways in Start here.",
+            "Step 2. Open Settings and turn on Write: send bytes out.",
+            "Step 3. Go back to Triage. Report is now active.",
+        ]),
+        AboutBlock(heading: "A byte will not change", lines: [
+            "Cause: the Modify switch is off. Read-only mode is the default, so nothing in the file can change until you allow it.",
+            "Step 1. Open Settings and turn on Byte patches, notes & saving edits.",
+            "Step 2. Try the change again. The Audit Log shows ALLOW for the modify.",
+        ]),
+        AboutBlock(heading: "A file is refused", lines: [
+            "Cause: only binaries can be analysed. Plain text and images are refused on purpose.",
+            "What to do: choose the program file itself, for example the file with no extension that the build produced. If the file is an archive, it must be a ZIP or gzip file, because only the binary inside it is analysed.",
+        ]),
+        AboutBlock(heading: "Text is too small or too large", lines: [
+            "Step 1. Open Settings and move the Text size slider. Each step is one size larger or smaller.",
+            "Step 2. For the whole layout, move the Zoom slider or pinch the screen with two fingers.",
+            "Each screen wraps its text to the width of the screen, so larger text does not cut lines off at the edges.",
+        ]),
+        AboutBlock(heading: "The tab bar is out of view", lines: [
+            "Cause: zoom was set above 100%. The tab bar always stays at the bottom, so this should not happen with the current version; if it does, reset the zoom.",
+            "Step 1. Open Settings, move the Zoom slider until it reads 100%, or tap Reset settings.",
+        ]),
+        AboutBlock(heading: "A notice will not go away", lines: [
+            "Notices slide in above the tab bar to report a result or a blocked request.",
+            "Tap the close button on the notice to dismiss it. With Reduce motion on, notices appear without sliding.",
+        ]),
+        AboutBlock(heading: "Tips for reading the screen", lines: [
+            "Large text: use the Text size slider. Every screen grows with it.",
+            "High contrast: turn it on in Settings under Accessibility for stronger borders and text.",
+            "VoiceOver: every hex byte is read as its offset and value, the entropy strip is read as one summary, and each Audit Log row is read as one item.",
+            "Reduce motion: turn it on to stop the sliding notices.",
+        ]),
+    ]
+
+    /// Group 4: where the written material lives, facts for developers, and ideas for later versions.
+    static let documentation: [AboutBlock] = [
+        AboutBlock(heading: "Project documents", lines: [
+            "CLAUDE.md in the repository holds the coding rules, the folder layout and the checks a change must pass.",
+            "docs/crash-reports in the repository holds a write-up for each crash that was found and fixed, with its cause and the fix.",
+            "The Audit Log can be exported from its tab. It is the record of what the app did with each file.",
+        ]),
+        AboutBlock(heading: "Developer information", lines: [
+            "Requirements: Xcode and iOS 17 or later. The app has no outside packages. It uses only Apple's frameworks: SwiftUI, Foundation, UniformTypeIdentifiers, CryptoKit and Compression.",
+            "Build and run: open BinaryBino.xcodeproj in Xcode and run the BinaryBino scheme on a simulator, or on your own device. For personal use, install on a device with your own Apple ID.",
+            "Main files: AppSettings.swift (saved display and accessibility choices), GuardrailManager.swift (the Read, Modify and Write switches and the Audit Log), BinaryAnalyzer.swift (file types, entropy and strings), Archive.swift (ZIP and gzip unpacking), ContentView.swift (the screens), SettingsView.swift (Settings and About) and Localization.swift (translations).",
+            "Tests: BinaryBinoTests holds the unit tests. BinaryBinoUITests drives the app on the simulator, one screen or behaviour at a time.",
+            "Translations: each English string is the key for its Simplified Chinese text in Localizer.chinese. When a key has no translation, the English text is shown.",
+        ]),
+        AboutBlock(heading: "Ideas for later versions", lines: [
+            "A Share Extension, so BinaryBino appears directly in other apps' Share sheets.",
+            "A recent-files list, so you can reopen a sample without importing it again.",
+            "Search inside the hex view and the strings list.",
+            "A side-by-side hex and decoder layout on iPad.",
+            "Export bookmarks and notes as a JSON file.",
+            "Clearer messages for unsupported files, with the reason and a suggested next step.",
+        ]),
+    ]
+}
+
+/// Reports every tap in the window, with its position in window coordinates.
+/// It does not cancel the tap, so the buttons and disclosure headings under the finger still respond.
+struct WindowTapReporter: UIViewRepresentable {
+    /// Called with the tap position in window coordinates.
+    let onTap: (CGPoint) -> Void
+
+    /// Creates the invisible listener view.
+    func makeUIView(context: Context) -> WindowTapView {
+        WindowTapView(onTap: onTap)
+    }
+
+    /// Passes the latest closure in, so it sees the current About areas.
+    func updateUIView(_ uiView: WindowTapView, context: Context) {
+        uiView.onTap = onTap
+    }
+}
+
+/// A view that takes no touches itself, but adds a tap recogniser to the whole window it sits in.
+final class WindowTapView: UIView, UIGestureRecognizerDelegate {
+    /// Called with each tap's position in window coordinates.
+    var onTap: (CGPoint) -> Void
+    /// The recogniser added to the window, kept so it can be removed again.
+    private var recognizer: UITapGestureRecognizer?
+    /// The window the recogniser was added to.
+    private weak var listenedWindow: UIWindow?
+
+    /// Creates the view with its tap handler.
+    init(onTap: @escaping (CGPoint) -> Void) {
+        self.onTap = onTap
+        super.init(frame: .zero)
+        // This view never receives touches; the window-level recogniser does.
+        isUserInteractionEnabled = false
+    }
+
+    /// Not used: the view is always created in code.
+    required init?(coder: NSCoder) {
+        fatalError("WindowTapView is created in code only")
+    }
+
+    /// Adds the listener to the window when the view joins one, and removes it when the view leaves.
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        // Remove the listener from the window it was on before.
+        if let old = listenedWindow, let existing = recognizer {
+            old.removeGestureRecognizer(existing)
+        }
+        recognizer = nil
+        listenedWindow = nil
+        // No window means the view has left the screen, so there is nothing more to listen for.
+        guard let current = window else { return }
+        // A tap recogniser that observes taps without cancelling them.
+        let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
+        // Let the controls under the finger keep their taps.
+        tap.cancelsTouchesInView = false
+        // Allow it to work alongside every other recogniser.
+        tap.delegate = self
+        current.addGestureRecognizer(tap)
+        recognizer = tap
+        listenedWindow = current
+    }
+
+    /// Reports the tap position in window coordinates.
+    @objc private func handleTap(_ tap: UITapGestureRecognizer) {
+        onTap(tap.location(in: nil))
+    }
+
+    /// Lets this recogniser run at the same time as all others, so it never blocks them.
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        true
+    }
 }
