@@ -61,5 +61,18 @@
 			</array>
 		</dict>
 	</array>
+	<!-- ITSAppUsesNonExemptEncryption: false tells App Store Connect the app uses no encryption beyond
+	     the exempt system APIs (CryptoKit SHA-256 is hashing only), so no export-compliance form is asked each upload. -->
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
+	<!-- UISupportedInterfaceOrientations~ipad: iPad apps must support all four orientations unless they opt out of
+	     multitasking. This lists all four so the app keeps iPad Split View and Slide Over support. -->
+	<key>UISupportedInterfaceOrientations~ipad</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationPortraitUpsideDown</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
 </dict>
 </plist>
