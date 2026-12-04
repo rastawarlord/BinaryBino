@@ -1,0 +1,237 @@
+# ci.yml
+# Continuous integration pipeline for BinaryBino.
+#
+# Stages, in order. Each stage waits for the one before it:
+#   1. lint          - policy checks that run on Linux, in seconds
+#   2. build         - Debug build for the iOS Simulator (no code signing)
+#   3. unit-tests    - BinaryBinoTests with code coverage, uploaded as an artifact
+#   4. release-build - Release build for iOS, zipped as an unsigned artifact
+#   5. ui-tests      - BinaryBinoUITests; skipped on pull requests because it takes about 15 minutes
+#
+# Triggers: pushes to main, pull requests, a nightly run (for the UI suite), and manual runs.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Nightly at 03:17 UTC, so the slow UI suite runs even when nobody pushes.
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+# Read-only access to the repository. The pipeline never needs to write back.
+permissions:
+  contents: read
+
+# When a newer commit arrives on the same branch, cancel the older run that is still going.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+# Values shared by every macOS job.
+env:
+  PROJECT: BinaryBino.xcodeproj
+  SCHEME: BinaryBino
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # Stage 1: policy checks. Cheap, runs on Linux, and fails fast.
+  # ---------------------------------------------------------------------------
+  lint:
+    name: Lint and policy checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # Download the repository into the runner.
+      - name: Check out code
+        uses: actions/checkout@v4
+
+      # Enforce the zero-dependency rule: only Apple frameworks may be imported.
+      - name: Apple-only imports
+        run: bash .github/scripts/check-apple-only-imports.sh
+
+      # Every asset catalogue entry must be valid JSON, or Xcode fails later with a worse message.
+      - name: Asset catalogue JSON is valid
+        run: find BinaryBino -name Contents.json -print0 | xargs -0 -n1 python3 -m json.tool > /dev/null
+
+      # The app's Info.plist must parse, since iOS reads it at launch.
+      - name: Info.plist parses
+        run: python3 -c "import plistlib; plistlib.load(open('BinaryBino/Info.plist', 'rb')); print('OK')"
+
+      # Refuse to continue if a token or private key was committed to the working tree.
+      - name: No secrets in the working tree
+        run: bash .github/scripts/check-no-secrets.sh
+
+  # ---------------------------------------------------------------------------
+  # Stage 2: Debug build for the simulator. Proves the code compiles.
+  # ---------------------------------------------------------------------------
+  build:
+    name: Build (Debug, simulator)
+    needs: lint
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+
+      # The runner can hold several Xcode versions. Pick the newest, because the project needs Xcode 16 or later.
+      - name: Select the newest Xcode
+        run: sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"
+
+      - name: Show toolchain
+        run: xcodebuild -version
+
+      # Build without signing, so no Apple account or secrets are needed.
+      - name: Build
+        run: |
+          xcodebuild build \
+            -project "$PROJECT" \
+            -scheme "$SCHEME" \
+            -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO
+
+  # ---------------------------------------------------------------------------
+  # Stage 3: unit tests with code coverage.
+  # ---------------------------------------------------------------------------
+  unit-tests:
+    name: Unit tests and coverage
+    needs: build
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+
+      - name: Select the newest Xcode
+        run: sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"
+
+      # Pick an installed iPhone simulator and keep its ID for the test step.
+      - name: Choose a simulator
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 -c "
+          import json, sys
+          devices = json.load(sys.stdin)['devices']
+          phones = [d for runtime, items in devices.items() if 'iOS' in runtime for d in items
+                    if d['isAvailable'] and d['name'].startswith('iPhone')]
+          print(phones[-1]['udid'])")
+          echo "SIM_UDID=$UDID" >> "$GITHUB_ENV"
+          echo "Using simulator $UDID"
+
+      # Run only the unit test target, and write an .xcresult bundle that holds the coverage data.
+      - name: Run unit tests
+        run: |
+          xcodebuild test \
+            -project "$PROJECT" \
+            -scheme "$SCHEME" \
+            -destination "id=$SIM_UDID" \
+            -enableCodeCoverage YES \
+            -resultBundlePath TestResults/unit.xcresult \
+            -only-testing:BinaryBinoTests \
+            CODE_SIGNING_ALLOWED=NO
+
+      # Put the per-target coverage numbers on the run's summary page, even when tests fail.
+      - name: Coverage summary
+        if: always()
+        run: |
+          echo "## Unit test coverage" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          xcrun xccov view --report --only-targets TestResults/unit.xcresult >> "$GITHUB_STEP_SUMMARY" || true
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+      # Keep the result bundle for download, even when tests fail.
+      - name: Upload unit test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-results
+          path: TestResults/unit.xcresult
+          retention-days: 14
+
+  # ---------------------------------------------------------------------------
+  # Stage 4: Release build. Produces an unsigned .app that can be inspected or signed later.
+  # ---------------------------------------------------------------------------
+  release-build:
+    name: Build (Release, device)
+    needs: [lint, build]
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+
+      - name: Select the newest Xcode
+        run: sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"
+
+      - name: Build Release for iOS
+        run: |
+          xcodebuild build \
+            -project "$PROJECT" \
+            -scheme "$SCHEME" \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO
+
+      # Package the .app as a zip, because artifact upload keeps file permissions only inside an archive.
+      - name: Package the app
+        run: |
+          APP=$(find build/Build/Products -maxdepth 3 -name 'BinaryBino.app' | head -1)
+          echo "Packaging $APP"
+          mkdir -p release
+          ditto -c -k --keepParent "$APP" "release/BinaryBino-Release-unsigned.zip"
+
+      - name: Upload the Release app
+        uses: actions/upload-artifact@v4
+        with:
+          name: BinaryBino-Release-unsigned
+          path: release/BinaryBino-Release-unsigned.zip
+          retention-days: 14
+
+  # ---------------------------------------------------------------------------
+  # Stage 5: UI tests. Slow, so they run on pushes, nightly and manual runs, not on pull requests.
+  # ---------------------------------------------------------------------------
+  ui-tests:
+    name: UI tests
+    needs: unit-tests
+    if: github.event_name != 'pull_request'
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+
+      - name: Select the newest Xcode
+        run: sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"
+
+      - name: Choose a simulator
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 -c "
+          import json, sys
+          devices = json.load(sys.stdin)['devices']
+          phones = [d for runtime, items in devices.items() if 'iOS' in runtime for d in items
+                    if d['isAvailable'] and d['name'].startswith('iPhone')]
+          print(phones[-1]['udid'])")
+          echo "SIM_UDID=$UDID" >> "$GITHUB_ENV"
+
+      # Run only the UI test target. The result bundle keeps screenshots and element trees for failures.
+      - name: Run UI tests
+        run: |
+          xcodebuild test \
+            -project "$PROJECT" \
+            -scheme "$SCHEME" \
+            -destination "id=$SIM_UDID" \
+            -enableCodeCoverage YES \
+            -resultBundlePath TestResults/ui.xcresult \
+            -only-testing:BinaryBinoUITests \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Upload UI test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-test-results
+          path: TestResults/ui.xcresult
+          retention-days: 14
