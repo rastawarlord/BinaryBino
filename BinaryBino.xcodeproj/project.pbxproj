@@ -11,10 +11,23 @@
 		B1000002 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1000002 /* ContentView.swift */; };
 		B1000003 /* GuardrailManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1000003 /* GuardrailManager.swift */; };
 		B1000004 /* BinaryAnalyzer.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1000004 /* BinaryAnalyzer.swift */; };
+		B1000011 /* BinaryBinoTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1000011 /* BinaryBinoTests.swift */; };
 /* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		A100001B /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A1000010 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A1000004;
+			remoteInfo = BinaryBino;
+		};
+/* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
 		A1000005 /* BinaryBino.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = BinaryBino.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A1000012 /* BinaryBinoTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = BinaryBinoTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		C1000011 /* BinaryBinoTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BinaryBinoTests.swift; sourceTree = "<group>"; };
 		C1000001 /* BinaryBinoApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BinaryBinoApp.swift; sourceTree = "<group>"; };
 		C1000002 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
 		C1000003 /* GuardrailManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GuardrailManager.swift; sourceTree = "<group>"; };
@@ -30,6 +43,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A1000014 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -38,6 +58,7 @@
 			children = (
 				A1000002 /* BinaryBino */,
 				A1000003 /* Products */,
+				A1000016 /* BinaryBinoTests */,
 			);
 			sourceTree = "<group>";
 		};
@@ -57,8 +78,17 @@
 			isa = PBXGroup;
 			children = (
 				A1000005 /* BinaryBino.app */,
+				A1000012 /* BinaryBinoTests.xctest */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		A1000016 /* BinaryBinoTests */ = {
+			isa = PBXGroup;
+			children = (
+				C1000011 /* BinaryBinoTests.swift */,
+			);
+			path = BinaryBinoTests;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -82,6 +112,23 @@
 			productName = BinaryBino;
 			productReference = A1000005 /* BinaryBino.app */;
 			productType = "com.apple.product-type.application";
+		};
+		A1000011 /* BinaryBinoTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A1000017 /* Build configuration list for PBXNativeTarget "BinaryBinoTests" */;
+			buildPhases = (
+				A1000013 /* Sources */,
+				A1000014 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				A100001A /* PBXTargetDependency */,
+			);
+			name = BinaryBinoTests;
+			productName = BinaryBinoTests;
+			productReference = A1000012 /* BinaryBinoTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
 		};
 /* End PBXNativeTarget section */
 
@@ -112,6 +159,7 @@
 			projectRoot = "";
 			targets = (
 				A1000004 /* BinaryBino */,
+				A1000011 /* BinaryBinoTests */,
 			);
 		};
 /* End PBXProject section */
@@ -138,7 +186,23 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A1000013 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B1000011 /* BinaryBinoTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		A100001A /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A1000004 /* BinaryBino */;
+			targetProxy = A100001B /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		A100000A /* Debug */ = {
@@ -225,6 +289,42 @@
 			};
 			name = Release;
 		};
+		A1000018 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.example.BinaryBinoTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/BinaryBino.app/BinaryBino";
+			};
+			name = Debug;
+		};
+		A1000019 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.example.BinaryBinoTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/BinaryBino.app/BinaryBino";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -242,6 +342,15 @@
 			buildConfigurations = (
 				A100000D /* Debug */,
 				A100000E /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A1000017 /* Build configuration list for PBXNativeTarget "BinaryBinoTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A1000018 /* Debug */,
+				A1000019 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

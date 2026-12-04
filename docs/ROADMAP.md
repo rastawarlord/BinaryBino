@@ -8,7 +8,7 @@
 ## Next steps (in order)
 1. **Launch and smoke-test on the simulator.** Confirm the four tabs render and the theme switcher works.
 2. **Import a real sample.** Use a small Mach-O or ELF, load it through the file importer, and check the header, SHA-256 and entropy values against `shasum -a 256` and `file` on the Mac.
-3. **Turn the host test into a real test target.** The 19 checks in the scratchpad `main.swift` should become XCTest cases (`BinaryBinoTests`) so they run on every commit.
+3. ~~**Turn the host test into a real test target.**~~ Done: `BinaryBinoTests` (12 XCTest cases covering the decoder, entropy, hex parsing, format detection, strings and guardrails) passes on the simulator. Run with `xcodebuild test -scheme BinaryBino -destination 'platform=iOS Simulator,name=BinaryBino Dev'`.
 4. **Split the code to match `CLAUDE.md`.** `ContentView.swift` holds all four screens; the spec wants `TriageView.swift` and `HexDisasmView.swift` as separate files.
 5. **Permission flows.** Test that each toggle blocks its action and that the audit log records ALLOW and BLOCK.
 6. **Sideload to the iPhone.** Requires a unique bundle ID (currently `com.example.BinaryBino`) and a free Apple ID signing team.
