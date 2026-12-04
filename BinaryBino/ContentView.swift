@@ -190,7 +190,14 @@ struct AnalystNote: Identifiable {
 @Observable
 final class Workbench {
     /// The permission matrix and audit log. Shared by every screen.
-    let guardrails = GuardrailManager()
+    let guardrails: GuardrailManager
+
+    /// Creates the workbench. The default uses the app's saved switches; tests pass a private store instead.
+    /// - Parameter guardrails: the permission matrix every gate in this class checks.
+    init(guardrails: GuardrailManager = GuardrailManager()) {
+        // Store the injected matrix so every gate in this class reads the same switches.
+        self.guardrails = guardrails
+    }
 
     /// Name of the loaded file (shown in the Triage screen).
     var fileName: String = "(nothing loaded)"
@@ -291,8 +298,10 @@ final class Workbench {
         if let patched = patches[offset] {
             return patched
         }
-        // Otherwise read the original, or 0 if the offset is out of range.
-        return data?[offset] ?? 0
+        // Otherwise read the original. Check the file and both bounds first: Data traps (crashes) on an out-of-range subscript.
+        guard let original = data, offset >= 0, offset < original.count else { return 0 }
+        // The offset is inside the file, so the read is safe.
+        return original[offset]
     }
 
     /// Whether the byte at `offset` has been patched (used to colour it orange).
