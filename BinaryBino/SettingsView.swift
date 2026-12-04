@@ -229,32 +229,52 @@ func diagnosticsText(settings: AppSettings, guardrails: GuardrailManager) -> Str
 /// The About section: why the app exists, how to use it, and ideas for better usability.
 struct AboutSection: View {
     var body: some View {
-        // One section; each heading is a separate block of text.
+        // One section; each topic is a heading that opens and closes, so the list stays short as it grows.
         Section(L("About")) {
-            // Why the app exists.
-            VStack(alignment: .leading, spacing: 6) {
-                Text(L("Why BinaryBino exists")).font(.headline)
+            // Warning: always visible above the topics, as the project requires.
+            Text(L(AboutText.warning))
+                .font(.footnote.bold())
+                .foregroundStyle(Ansi.yellow)
+            // Why the app exists. Collapsed by default to save space.
+            AboutDisclosure(title: L("Why BinaryBino exists")) {
                 Text(L(AboutText.why))
                     .font(.footnote)
-                // Warning: always shown, as the project requires.
-                Text(L(AboutText.warning))
-                    .font(.footnote.bold())
-                    .foregroundStyle(Ansi.yellow)
             }
-            // How to use it, including navigation and each way to bring in a file.
-            VStack(alignment: .leading, spacing: 6) {
-                Text(L("How to use it")).font(.headline)
+            // How to use it, including navigation and each way to bring in a file. Collapsed by default.
+            AboutDisclosure(title: L("How to use it")) {
                 ForEach(AboutText.howToUse, id: \.self) { paragraph in
                     Text(L(paragraph)).font(.footnote)
                 }
             }
-            // Ideas to make the app easier to use.
-            VStack(alignment: .leading, spacing: 6) {
-                Text(L("Ways to make it easier to use")).font(.headline)
+            // Ideas to make the app easier to use. Collapsed by default.
+            AboutDisclosure(title: L("Ways to make it easier to use")) {
                 ForEach(AboutText.ideas, id: \.self) { idea in
                     Text(L(idea)).font(.footnote)
                 }
             }
+        }
+    }
+}
+
+/// One expandable About topic: a heading that opens to reveal its text. Collapsed when the screen first appears.
+struct AboutDisclosure<Content: View>: View {
+    /// The heading shown while the topic is closed.
+    let title: String
+    /// The text revealed when the topic is open.
+    @ViewBuilder let content: () -> Content
+    /// Whether the topic is open. Starts closed so the About list stays short.
+    @State private var isExpanded = false
+
+    var body: some View {
+        // DisclosureGroup draws the arrow and the heading; VoiceOver announces whether the topic is open or closed.
+        DisclosureGroup(isExpanded: $isExpanded) {
+            // Padding above the revealed text separates it from its heading.
+            content()
+                .padding(.top, 4)
+        } label: {
+            // The heading uses the headline style, so it scales with Dynamic Type.
+            Text(title)
+                .font(.headline)
         }
     }
 }

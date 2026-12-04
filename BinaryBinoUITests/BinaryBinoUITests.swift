@@ -364,6 +364,25 @@ final class BinaryBinoUITests: XCTestCase {
         }
     }
 
+    /// Each About topic starts closed, and tapping its heading opens it to show more text.
+    func testAboutTopicOpensWhenTapped() {
+        openTab("Settings")
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+        // The topic headings sit near the bottom of the form, so scroll until this one is visible.
+        let heading = app.buttons["How to use it"]
+        var attempts = 0
+        while !heading.exists && attempts < 12 {
+            app.swipeUp()
+            attempts += 1
+        }
+        XCTAssertTrue(heading.exists, "How to use it topic missing")
+        // Count the text on screen while the topic is closed.
+        let closedCount = app.staticTexts.count
+        heading.tap()
+        // Opening the topic reveals more text than before.
+        XCTAssertGreaterThan(app.staticTexts.count, closedCount, "How to use it did not open")
+    }
+
     /// Switching to Chinese relabels the tabs, and switching back restores English.
     func testLanguageSwitchToChineseAndBack() {
         openTab("Settings")
