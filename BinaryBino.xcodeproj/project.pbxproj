@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		B1000001 /* BinaryBinoApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1000001 /* BinaryBinoApp.swift */; };
+		D2000010 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = C1000010 /* Assets.xcassets */; };
 		B1000002 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1000002 /* ContentView.swift */; };
 		B1000003 /* GuardrailManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1000003 /* GuardrailManager.swift */; };
 		B1000004 /* BinaryAnalyzer.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1000004 /* BinaryAnalyzer.swift */; };
@@ -45,6 +46,7 @@
 		A1000031 /* BinaryBinoUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = BinaryBinoUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		C1000031 /* BinaryBinoUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BinaryBinoUITests.swift; sourceTree = "<group>"; };
 		C1000001 /* BinaryBinoApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BinaryBinoApp.swift; sourceTree = "<group>"; };
+		C1000010 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		C1000002 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
 		C1000003 /* GuardrailManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GuardrailManager.swift; sourceTree = "<group>"; };
 		C1000004 /* BinaryAnalyzer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BinaryAnalyzer.swift; sourceTree = "<group>"; };
@@ -94,6 +96,7 @@
 			isa = PBXGroup;
 			children = (
 				C1000001 /* BinaryBinoApp.swift */,
+				C1000010 /* Assets.xcassets */,
 				C1000002 /* ContentView.swift */,
 				C1000003 /* GuardrailManager.swift */,
 				C1000004 /* BinaryAnalyzer.swift */,
@@ -229,6 +232,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				D2000010 /* Assets.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -274,6 +274,10 @@ struct AboutBlock: Identifiable {
     let heading: String
     /// The paragraphs or steps under the heading, one per line.
     let lines: [String]
+    /// Optional name of a screenshot in Assets.xcassets, shown after the lines.
+    var image: String? = nil
+    /// Optional caption under the screenshot. It is also what VoiceOver reads for the picture.
+    var caption: String? = nil
     /// Identifier for SwiftUI lists: the heading is unique within a group.
     var id: String { heading }
 }
@@ -293,6 +297,29 @@ struct AboutBlockView: View {
                 Text(L(line))
                     .font(.footnote)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+            // A screenshot from the app, with its caption, when this block has one.
+            if let name = block.image {
+                VStack(alignment: .leading, spacing: 4) {
+                    // The picture is hidden from VoiceOver: the caption describes it in words instead.
+                    Image(name)
+                        .resizable()
+                        .scaledToFit()
+                        // Keep tall phone screenshots from filling the whole About box.
+                        .frame(maxHeight: 360)
+                        // Round the corners and draw a thin border so the picture reads as a screen.
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color(.separator), lineWidth: 0.5))
+                        .accessibilityHidden(true)
+                    // The caption explains what the picture shows.
+                    if let caption = block.caption {
+                        Text(L(caption))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(.top, 4)
             }
         }
     }
@@ -400,6 +427,11 @@ enum AboutText {
 
     /// Group 1: what the app is, how the screens fit together, and a first walkthrough.
     static let startHere: [AboutBlock] = [
+        AboutBlock(heading: "Opening a group", lines: [
+            "Each group in About is a heading with an arrow. Tap the heading to open the group and read its text. The arrow points down when the group is open.",
+            "Only one group is open at a time. Opening another group closes the first one.",
+            "To close a group, tap its heading again, or tap anywhere outside the group.",
+        ], image: "AboutOpenGroup", caption: "Start here is open. Its text scrolls inside the box, and the rest of Settings stays where it is."),
         AboutBlock(heading: "What BinaryBino is", lines: [
             "BinaryBino is a pocket workbench for looking inside compiled programs, called binaries, on your iPhone. A binary is the machine-code file a compiler produces, for example an app, a command-line tool, a library or a firmware image.",
             "It shows the file type and the processor it was built for, the hashes that identify it, how random its bytes look (entropy), the readable text inside it (strings), and it decodes ARM64 instructions. It needs no outside libraries.",
@@ -420,7 +452,7 @@ enum AboutText {
             "Step 5. Triage now shows three cards: Header (file size, format, processor, bitness, byte order, magic bytes and the SHA-256 hash), Entropy (the strip of blocks) and Analyst notes.",
             "Step 6. Tap Hex & ARM64 to look at the raw bytes, the strings and the decoder.",
             "Example. You import a small command-line tool you wrote yourself. The Header card says its format and processor. The Entropy card gives a number out of 8.0. Most ordinary code scores well below 7.2; a value of 7.2 or more usually means the file is packed, compressed or encrypted.",
-        ]),
+        ], image: "AboutTriage", caption: "Triage before a file is loaded. The four buttons along the top are Import, Paste hex, Paste file and Report."),
         AboutBlock(heading: "Four ways to bring a file in", lines: [
             "1. Import: on Triage, tap Import and pick the file. This is the usual way.",
             "2. Share Sheet: in the Files app, tap the file, tap the Share icon, then choose BinaryBino. The file opens straight into the app.",
@@ -462,7 +494,7 @@ enum AboutText {
             "Each row is one request. ALLOW means the app did it. BLOCK means a switch was off and the app refused it.",
             "Each row shows the action (read, modify or write), the permission that decided it, and the time.",
             "Export: tap Export to share the whole log as a text file. When the Write switch is off the button says Export blocked. Turn Write on in Settings to export.",
-        ]),
+        ], image: "AboutAudit", caption: "The Audit Log tab. Each row is one request, marked ALLOW when it was done or BLOCK when a switch refused it."),
         AboutBlock(heading: "Settings, one part at a time", lines: [
             "Language: English or Simplified Chinese (简体中文). The app changes straight away.",
             "Display: Theme chooses System, Dark or Light. Font chooses the design of the text. Text size is a slider from 1 to 12 that changes all text. Zoom is a slider from 80% to 160%, and you can also pinch the screen. Buttons stay tappable at every zoom level.",
