@@ -985,6 +985,10 @@ struct TriageView: View {
                 }
             }
             .frame(height: 90)
+            // A Canvas is invisible to VoiceOver, so give it one summary label instead.
+            .accessibilityElement(children: .ignore)
+            // Speak the overall entropy and how many blocks are high-entropy (7.2 or more), out of the total.
+            .accessibilityLabel("\(L("Entropy")): \(String(format: "%.3f", r.overallEntropy)) / 8.0, \(r.blocks.filter { $0.value >= 7.2 }.count) / \(r.blocks.count)")
             // Legend explaining the strip.
             Text(L("Each column is a 4 KB block. Red ≥ 7.2, amber ≥ 6.0, grey below."))
                 .font(.caption2)
@@ -1025,12 +1029,12 @@ struct TriageView: View {
             Text(key)
                 .font(.footnote)
                 .foregroundStyle(.secondary)
-            // Horizontal scroll for values wider than the card; the text keeps its full length for copying.
-            ScrollView(.horizontal, showsIndicators: true) {
-                Text(value)
-                    .font(.system(.caption, design: .monospaced))
-                    .textSelection(.enabled)
-            }
+            // Let long values (such as the SHA-256 hash) wrap onto as many lines as they need, so the whole value is visible
+            // without sideways scrolling. The fixed-size flag makes the text take its wrapped height.
+            Text(value)
+                .font(.system(.caption, design: .monospaced))
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
             // VoiceOver reads the key and the value as one item.
             .accessibilityElement(children: .combine)
         }
@@ -1459,6 +1463,8 @@ struct AuditView: View {
                             .font(.system(.caption2, design: .monospaced))
                             .foregroundStyle(Ansi.brightBlack)
                     }
+                    // Read each log row to VoiceOver as one item, instead of one fragment at a time.
+                    .accessibilityElement(children: .combine)
                     // Each log row sits on the terminal background.
                     .listRowBackground(Ansi.black)
                 }
