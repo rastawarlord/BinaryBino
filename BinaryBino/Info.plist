@@ -25,6 +25,10 @@
 	<!-- UILaunchScreen: an empty dict tells iOS to use a plain default launch screen (no storyboard needed). -->
 	<key>UILaunchScreen</key>
 	<dict/>
+	<!-- LSSupportsOpeningDocumentsInPlace: lets iOS hand us the file where it lives (Files, iCloud, Dropbox) instead of a copy.
+	     The app already takes security-scoped access before it reads, so this is safe. -->
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
 	<!-- CFBundleDocumentTypes: a list of document "kinds" this app claims to open.
 	     iOS uses it to show BinaryBino in the "Open in…" / Share Sheet menu for files in Files, Mail, AirDrop, etc. -->
 	<key>CFBundleDocumentTypes</key>
@@ -44,8 +48,16 @@
 			     Together they accept files WITHOUT an extension (ELF, raw firmware, etc.). -->
 			<key>LSItemContentTypes</key>
 			<array>
+				<!-- Programs and libraries (ELF, Mach-O, executables, shared libraries). -->
+				<string>public.executable</string>
+				<string>public.unix-executable</string>
+				<string>com.apple.mach-o-binary</string>
+				<!-- Archives that can hold a binary: ZIP (.zip, .jar), iOS apps (.ipa), gzip (.gz). -->
+				<string>public.zip-archive</string>
+				<string>com.apple.itunes.ipa</string>
+				<string>org.gnu.gnu-zip-archive</string>
+				<!-- Raw bytes with no extension (firmware, extensionless ELF). Text also conforms to this, which is why the app refuses text when opened. -->
 				<string>public.data</string>
-				<string>public.item</string>
 			</array>
 		</dict>
 	</array>

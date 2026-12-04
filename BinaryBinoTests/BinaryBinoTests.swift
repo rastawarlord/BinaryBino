@@ -118,15 +118,57 @@ final class BinaryAnalyzerTests: XCTestCase {
 @MainActor
 final class GuardrailManagerTests: XCTestCase {
 
-    /// Runs before each test: return all three switches to ON so tests start from a known state.
+    /// Name of the private UserDefaults suite used only by these tests. It is separate from the app's own store.
+    private let suiteName = "BinaryBinoTests.guardrail"
+    /// The private store the tests save switches into.
+    var defaults: UserDefaults!
+
+    /// Runs before each test: create an empty private store, so every test starts with all switches at their default (ON).
     override func setUp() {
         // Call the superclass setup, as XCTest requires.
         super.setUp()
-        // Create a fresh guardrail; it reads the saved switches, so set them back to on.
-        let guardrails = GuardrailManager()
-        guardrails.canReadFiles = true
-        guardrails.canModifyEntries = true
-        guardrails.canWriteExports = true
+        // Open the private suite and wipe anything a previous run left behind.
+        defaults = UserDefaults(suiteName: suiteName)!
+        defaults.removePersistentDomain(forName: suiteName)
+    }
+
+    /// Runs after each test: wipe the private store so nothing carries over to the next test.
+    override func tearDown() {
+        // Remove the suite contents again.
+        defaults.removePersistentDomain(forName: suiteName)
+        // Drop the reference.
+        defaults = nil
+        // Call the superclass teardown, as XCTest requires.
+        super.tearDown()
+    }
+
+    /// Builds a guardrail that saves into the test's private store instead of the app's store.
+    private func makeManager() -> GuardrailManager {
+        // Pass the private suite to the initializer.
+        GuardrailManager(defaults: defaults)
+    }
+
+    /// Switches saved by one guardrail must be read back by a new guardrail using the same store (persistence works).
+    func testSwitchesPersistAcrossInstances() {
+        // First guardrail turns the WRITE switch off; the change is saved immediately by its didSet.
+        let first = makeManager()
+        first.canWriteExports = false
+        // A second guardrail on the same store loads the saved value.
+        let second = makeManager()
+        XCTAssertFalse(second.canWriteExports)
+    }
+
+    /// Changing a switch in a test must not change the app's real store (the bug this test guards against).
+    func testTestsDoNotTouchAppDefaults() {
+        // The key name the app uses for the MODIFY switch (kept as a literal because the key enum is private).
+        let appKey = "guard.canModifyEntries"
+        // Remember what the app's store holds right now.
+        let before = UserDefaults.standard.object(forKey: appKey) as? Bool
+        // Flip the switch on a test guardrail.
+        let guardrails = makeManager()
+        guardrails.canModifyEntries = false
+        // The app's store must be exactly as it was.
+        XCTAssertEqual(UserDefaults.standard.object(forKey: appKey) as? Bool, before)
     }
 
     /// Each guarded action must be governed by exactly the family the spec assigns it.
@@ -141,14 +183,14 @@ final class GuardrailManagerTests: XCTestCase {
 
     /// With every switch on, a request is allowed and the decision is logged as allowed.
     func testRequestAllowedWhenSwitchOn() {
-        let guardrails = GuardrailManager()
+        let guardrails = makeManager()
         XCTAssertTrue(guardrails.request(.importBinary))
         XCTAssertEqual(guardrails.auditLog.last?.allowed, true)
     }
 
     /// With the MODIFY switch off, a patch is blocked and the block is still logged.
     func testRequestBlockedWhenSwitchOff() {
-        let guardrails = GuardrailManager()
+        let guardrails = makeManager()
         guardrails.canModifyEntries = false
         XCTAssertFalse(guardrails.request(.saveEdits))
         XCTAssertEqual(guardrails.auditLog.last?.allowed, false)
@@ -157,10 +199,250 @@ final class GuardrailManagerTests: XCTestCase {
 
     /// Every request appends one entry, whether allowed or blocked, so the log is complete.
     func testEveryRequestIsLogged() {
-        let guardrails = GuardrailManager()
+        let guardrails = makeManager()
         guardrails.canWriteExports = false
         _ = guardrails.request(.importBinary)   // allowed
         _ = guardrails.request(.exportReport)   // blocked
         XCTAssertEqual(guardrails.auditLog.count, 2)
+    }
+}
+
+
+// MARK: - Feature tests: payload classification, archive reading, and the opening rules
+
+/// Fixture bytes made by the system `zip` and `gzip` tools, so the tests run against real DEFLATE data.
+enum Fixtures {
+    /// A ZIP holding `program.bin` (a 128-byte ELF-style program) and `readme.txt` (460 bytes of text).
+    static let zipBinaryAndText = Data(base64Encoded: "UEsDBBQAAgAIAIOeg10ALVfQewAAAIAAAAALAAAAcHJvZ3JhbS5iaW6rd/VxY2JkZEAAOzDZvubiNwXXrP4tN5k1fIum73nIbRBaNf/IS2GL2KblZz5KO6R2rb/yU9kjd9L2O2zaAaWz9j/hM46oXXT8jZh1Quuq81/knDN6N11nVPMumLrrPqdecMXcQ88FzaIblp56L2mX3LH20ndFt+wJWwFQSwMEFAACAAgAg56DXeBs5dEeAAAAzAEAAAoAAAByZWFkbWUudHh0y0jNyclXSCvKz1VIVChJrShRSMvMSeXKGBUeesIAUEsBAh4DFAACAAgAg56DXQAtV9B7AAAAgAAAAAsAAAAAAAAAAAAAAKSBAAAAAHByb2dyYW0uYmluUEsBAh4DFAACAAgAg56DXeBs5dEeAAAAzAEAAAoAAAAAAAAAAQAAAKSBpAAAAHJlYWRtZS50eHRQSwUGAAAAAAIAAgBxAAAA6gAAAAAA")!
+    /// A ZIP holding only `readme.txt`.
+    static let zipTextOnly = Data(base64Encoded: "UEsDBBQAAgAIAIOeg13gbOXRHgAAAMwBAAAKAAAAcmVhZG1lLnR4dMtIzcnJV0grys9VSFQoSa0oUUjLzEnlyhgVHnrCAFBLAQIeAxQAAgAIAIOeg13gbOXRHgAAAMwBAAAKAAAAAAAAAAEAAACkgQAAAAByZWFkbWUudHh0UEsFBgAAAAABAAEAOAAAAEYAAAAAAA==")!
+    /// A gzip file holding the same 128-byte program.
+    static let gzipProgram = Data(base64Encoded: "H4sIAAAAAAACA6t39XFjYmRkQAA7MNm+5uI3Bdes/i03mTV8i6bvechtEFo1/8hLYYvYpuVnPko7pHatv/JT2SN30vY7bNoBpbP2P+EzjqhddPyNmHVC66rzX+ScM3o3XWdU8y6Yuus+p15wxdxDzwXNohuWnnovaZfcsfbSd0W37AlbAQAtV9CAAAAA")!
+
+    /// The exact 128-byte program stored inside the fixtures: ELF magic, e_machine = x86-64, then a fixed pattern.
+    static func program() -> Data {
+        // Start with 128 zero bytes.
+        var bytes = [UInt8](repeating: 0, count: 128)
+        // ELF magic, 64-bit, little-endian, version 1.
+        bytes[0] = 0x7F; bytes[1] = 0x45; bytes[2] = 0x4C; bytes[3] = 0x46
+        bytes[4] = 2; bytes[5] = 1; bytes[6] = 1
+        // e_machine = x86-64 (0x3E) at offset 18.
+        bytes[18] = 0x3E
+        // The same fixed pattern the fixture generator wrote.
+        for i in 24..<128 { bytes[i] = UInt8((i * 37) % 251) }
+        return Data(bytes)
+    }
+
+    /// The text inside `readme.txt`.
+    static let readmeText = String(repeating: "hello from a text file\n", count: 20)
+}
+
+/// Tests for telling binaries, archives, text and pictures apart from their first bytes.
+final class PayloadClassifierTests: XCTestCase {
+
+    /// An ELF header is recognised as an executable.
+    func testELFIsExecutable() {
+        var bytes = [UInt8](repeating: 0, count: 64)
+        bytes[0] = 0x7F; bytes[1] = 0x45; bytes[2] = 0x4C; bytes[3] = 0x46
+        XCTAssertEqual(BinaryAnalyzer.classify(Data(bytes)), .executable(.elf))
+    }
+
+    /// A 64-bit little-endian Mach-O header is recognised as a Mach-O executable.
+    func testMachOIsExecutable() {
+        XCTAssertEqual(BinaryAnalyzer.classify(Data([0xCF, 0xFA, 0xED, 0xFE] + [UInt8](repeating: 0, count: 60))), .executable(.machO))
+    }
+
+    /// A universal (fat) Mach-O header is recognised as a fat executable.
+    func testFatMachOIsExecutable() {
+        XCTAssertEqual(BinaryAnalyzer.classify(Data([0xCA, 0xFE, 0xBA, 0xBE] + [UInt8](repeating: 0, count: 60))), .executable(.fatMachO))
+    }
+
+    /// An MZ header whose PE offset points at a real "PE\0\0" signature is a Windows executable.
+    func testPEWithSignatureIsExecutable() {
+        var bytes = [UInt8](repeating: 0, count: 0x100)
+        bytes[0] = 0x4D; bytes[1] = 0x5A
+        bytes[0x3C] = 0x40                       // e_lfanew: the PE header starts at 0x40
+        bytes[0x40] = 0x50; bytes[0x41] = 0x45   // "PE"
+        XCTAssertEqual(BinaryAnalyzer.classify(Data(bytes)), .executable(.pe))
+    }
+
+    /// An MZ header without the PE signature is not called a PE file.
+    func testMZWithoutPESignatureIsNotPE() {
+        var bytes = [UInt8](repeating: 0, count: 0x100)
+        bytes[0] = 0x4D; bytes[1] = 0x5A
+        bytes[0x3C] = 0x40
+        XCTAssertEqual(BinaryAnalyzer.classify(Data(bytes)), .unknownData)
+    }
+
+    /// PNG and JPEG headers are pictures, so they are media and not opened.
+    func testPicturesAreMedia() {
+        XCTAssertEqual(BinaryAnalyzer.classify(Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0])), .media)
+        XCTAssertEqual(BinaryAnalyzer.classify(Data([0xFF, 0xD8, 0xFF, 0xE0, 0, 0x10, 0x4A, 0x46])), .media)
+    }
+
+    /// Plain readable text is text, however long.
+    func testPlainTextIsText() {
+        let text = String(repeating: "This is a readable line of text.\n", count: 50)
+        XCTAssertEqual(BinaryAnalyzer.classify(Data(text.utf8)), .text)
+    }
+
+    /// Bytes with NUL values and no known header are binary data (raw firmware, extensionless programs).
+    func testRawBinaryIsUnknownData() {
+        XCTAssertEqual(BinaryAnalyzer.classify(Data([0x00, 0x12, 0x34, 0x56, 0x78, 0x9A, 0xBC, 0xDE, 0x00, 0xFF])), .unknownData)
+    }
+
+    /// ZIP and gzip headers are archives, which the app opens to find the binary inside.
+    func testArchiveSignatures() {
+        XCTAssertEqual(BinaryAnalyzer.classify(Fixtures.zipBinaryAndText), .zipArchive)
+        XCTAssertEqual(BinaryAnalyzer.classify(Fixtures.gzipProgram), .gzipArchive)
+    }
+}
+
+/// Tests for reading ZIP and gzip containers with Apple's Compression framework.
+final class ArchiveReaderTests: XCTestCase {
+
+    /// A ZIP with a binary and a text file returns both, with exact bytes.
+    func testZipReturnsEveryFile() throws {
+        let entries = try ArchiveReader.entries(in: Fixtures.zipBinaryAndText)
+        XCTAssertEqual(Set(entries.map { $0.name }), ["program.bin", "readme.txt"])
+        let program = try XCTUnwrap(entries.first { $0.name == "program.bin" })
+        XCTAssertEqual(program.data, Fixtures.program())
+        let readme = try XCTUnwrap(entries.first { $0.name == "readme.txt" })
+        XCTAssertEqual(String(decoding: readme.data, as: UTF8.self), Fixtures.readmeText)
+    }
+
+    /// A ZIP holding only text still lists its file; the opening rules decide what to do with it.
+    func testTextOnlyZip() throws {
+        let entries = try ArchiveReader.entries(in: Fixtures.zipTextOnly)
+        XCTAssertEqual(entries.map { $0.name }, ["readme.txt"])
+    }
+
+    /// A gzip file expands to exactly one file with the original bytes.
+    func testGzipExpandsToOneFile() throws {
+        let entries = try ArchiveReader.entries(in: Fixtures.gzipProgram)
+        XCTAssertEqual(entries.count, 1)
+        XCTAssertEqual(entries[0].data, Fixtures.program())
+    }
+
+    /// Data that is neither ZIP nor gzip is refused with `notAnArchive`.
+    func testNonArchiveIsRefused() {
+        do {
+            _ = try ArchiveReader.entries(in: Data("plain text".utf8))
+            XCTFail("expected notAnArchive")
+        } catch ArchiveError.notAnArchive {
+            // Expected.
+        } catch {
+            XCTFail("wrong error: \(error)")
+        }
+    }
+
+    /// A ZIP cut short cannot be read and must throw instead of crashing.
+    func testTruncatedZipThrows() {
+        XCTAssertThrowsError(try ArchiveReader.entries(in: Fixtures.zipBinaryAndText.prefix(200)))
+    }
+}
+
+/// Tests for the opening rules: binaries open directly, archives give up their binary, everything else is refused.
+@MainActor
+final class OpeningRulesTests: XCTestCase {
+
+    /// A binary opens directly, with no notice.
+    func testBinaryOpensDirectly() {
+        let workbench = Workbench()
+        let program = Fixtures.program()
+        workbench.openPayload(program, name: "prog.bin")
+        XCTAssertEqual(workbench.data, program)
+        XCTAssertEqual(workbench.fileName, "prog.bin")
+        XCTAssertNil(workbench.lastMessage)
+    }
+
+    /// Text is refused: nothing is loaded and the notice says why.
+    func testTextIsRefused() {
+        let workbench = Workbench()
+        workbench.openPayload(Data(String(repeating: "just words\n", count: 40).utf8), name: "notes.txt")
+        XCTAssertNil(workbench.data)
+        XCTAssertTrue(workbench.lastMessage?.contains("not a binary") ?? false)
+    }
+
+    /// A picture is refused in the same way.
+    func testPictureIsRefused() {
+        let workbench = Workbench()
+        workbench.openPayload(Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0]), name: "photo.png")
+        XCTAssertNil(workbench.data)
+        XCTAssertTrue(workbench.lastMessage?.contains("not a binary") ?? false)
+    }
+
+    /// A ZIP with a binary and a text file opens the binary only, and the text is never loaded.
+    func testZipOpensOnlyTheBinary() {
+        let workbench = Workbench()
+        workbench.openPayload(Fixtures.zipBinaryAndText, name: "bundle.zip")
+        XCTAssertEqual(workbench.data, Fixtures.program())
+        XCTAssertEqual(workbench.fileName, "program.bin (from bundle.zip)")
+        XCTAssertNil(workbench.lastMessage)
+    }
+
+    /// A ZIP with only text is refused with a notice that says it holds no binary.
+    func testZipWithOnlyTextIsRefused() {
+        let workbench = Workbench()
+        workbench.openPayload(Fixtures.zipTextOnly, name: "docs.zip")
+        XCTAssertNil(workbench.data)
+        XCTAssertTrue(workbench.lastMessage?.contains("holds no binary") ?? false)
+    }
+
+    /// A gzip file opens the binary it holds.
+    func testGzipOpensTheBinary() {
+        let workbench = Workbench()
+        workbench.openPayload(Fixtures.gzipProgram, name: "prog.bin.gz")
+        XCTAssertEqual(workbench.data, Fixtures.program())
+    }
+
+    /// A damaged archive is reported as damaged and nothing is loaded.
+    func testDamagedArchiveReportsError() {
+        let workbench = Workbench()
+        workbench.openPayload(Fixtures.zipBinaryAndText.prefix(200), name: "broken.zip")
+        XCTAssertNil(workbench.data)
+        XCTAssertTrue(workbench.lastMessage?.contains("broken.zip") ?? false)
+    }
+}
+
+/// Tests for the analyzer's report, string limits and entropy on known inputs.
+final class AnalyzerReportTests: XCTestCase {
+
+    /// SHA-256 of "abc" is the standard published value.
+    func testSHA256OfKnownInput() {
+        let report = BinaryAnalyzer.analyze(Data("abc".utf8), fileName: "abc.txt")
+        XCTAssertEqual(report.sha256, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+    }
+
+    /// 10,000 bytes split into 4 KB blocks gives three blocks.
+    func testEntropyBlockCount() {
+        let report = BinaryAnalyzer.analyze(Data(repeating: 0x41, count: 10_000), fileName: "x")
+        XCTAssertEqual(report.blocks.count, 3)
+    }
+
+    /// A PE32+ header is reported as 64-bit x86-64.
+    func testPE64ReportsX8664() {
+        var bytes = [UInt8](repeating: 0, count: 0x100)
+        bytes[0] = 0x4D; bytes[1] = 0x5A
+        bytes[0x3C] = 0x40
+        bytes[0x40] = 0x50; bytes[0x41] = 0x45
+        bytes[0x44] = 0x64; bytes[0x45] = 0x86   // COFF machine 0x8664 (x86-64), little-endian
+        bytes[0x58] = 0x0B; bytes[0x59] = 0x02   // optional header magic 0x020B (PE32+)
+        let report = BinaryAnalyzer.analyze(Data(bytes), fileName: "tool.exe")
+        XCTAssertEqual(report.header.format, .pe)
+        XCTAssertEqual(report.header.cpu, .x86_64)
+        XCTAssertEqual(report.header.bitness, "64-bit")
+    }
+
+    /// A string limit of 2 returns exactly two strings even when more exist.
+    func testStringLimitIsRespected() {
+        let hits = BinaryAnalyzer.extractStrings(Data("aaaa\0bbbb\0cccc\0dddd".utf8), minLength: 4, utf16: false, limit: 2)
+        XCTAssertEqual(hits.count, 2)
+    }
+
+    /// Two equally common byte values give exactly one bit of entropy per byte.
+    func testEntropyOfTwoEqualSymbols() {
+        let data = Data((0..<4096).map { $0 % 2 == 0 ? UInt8(0) : UInt8(1) })
+        XCTAssertEqual(BinaryAnalyzer.shannonEntropy(data, range: 0..<4096), 1.0, accuracy: 1e-9)
     }
 }

@@ -86,18 +86,22 @@ final class GuardrailManager {
     /// READ switch. Gates imports, Share Sheet ingestion and clipboard hex pasting.
     /// The `didSet` observer runs after every change and saves the new value immediately (persistent across launches).
     var canReadFiles: Bool = true {
-        didSet { UserDefaults.standard.set(canReadFiles, forKey: Keys.read) }
+        didSet { defaults.set(canReadFiles, forKey: Keys.read) }
     }
 
     /// MODIFY switch. When OFF the app behaves as a "Read-Only Forensic Mode": no patches, no notes, no saves.
     var canModifyEntries: Bool = true {
-        didSet { UserDefaults.standard.set(canModifyEntries, forKey: Keys.modify) }
+        didSet { defaults.set(canModifyEntries, forKey: Keys.modify) }
     }
 
     /// WRITE switch. Gates every export that leaves the app sandbox.
     var canWriteExports: Bool = true {
-        didSet { UserDefaults.standard.set(canWriteExports, forKey: Keys.write) }
+        didSet { defaults.set(canWriteExports, forKey: Keys.write) }
     }
+
+    /// The store the switches are saved to. The app passes `.standard`; unit tests pass a private suite so they
+    /// never change the switches the app itself uses. Private, so only this class reads or writes it.
+    private let defaults: UserDefaults
 
     /// The audit log. `private(set)` means views can READ it but only this class can APPEND to it.
     /// There is deliberately no remove/clear method: the log is immutable from the outside.
@@ -105,9 +109,10 @@ final class GuardrailManager {
 
     /// Initializer: loads saved switch positions. Assignments inside init do NOT trigger didSet,
     /// so loading never writes the values back to UserDefaults again.
-    init() {
-        /// Shortcut to the shared defaults database.
-        let defaults = UserDefaults.standard
+    /// - Parameter defaults: where the switches are stored. Defaults to the app's own store.
+    init(defaults: UserDefaults = .standard) {
+        /// Keep the store so the didSet observers above can save into it.
+        self.defaults = defaults
         /// `object(forKey:)` returns nil if never saved; `as? Bool` safely downcasts; `?? true` means "allowed by default".
         canReadFiles = defaults.object(forKey: Keys.read) as? Bool ?? true
         /// Same pattern for the MODIFY switch.

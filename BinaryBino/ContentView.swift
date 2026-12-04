@@ -62,8 +62,54 @@ enum Theme {
             : UIColor.secondarySystemBackground                     // iOS light card tone
     }))
 
-    /// Thin border colour; `.separator` is the native hairline colour in both modes.
-    static let hairline = Color(UIColor.separator)
+    /// Set by AppSettings when the High contrast switch changes. When true, borders use the full-strength label colour.
+    nonisolated(unsafe) static var highContrast = false
+
+    /// Thin border colour: `.separator` normally, and the strong label colour when High contrast is on.
+    static var hairline: Color {
+        // Pick the stronger colour for low-vision users, otherwise the native hairline.
+        highContrast ? Color(UIColor.label) : Color(UIColor.separator)
+    }
+
+    /// Screen colour for terminal-style text: a near-black background like a classic terminal window.
+    static let terminalBackground = Color(red: 0.05, green: 0.05, blue: 0.05)
+}
+
+/// The standard 16-colour terminal palette (xterm / VS Code terminal values).
+/// Only these colours appear in terminal-style text, so the output looks like a real shell.
+enum Ansi {
+    /// Normal black. Used for the darkest text.
+    static let black = Color(red: 0.07, green: 0.07, blue: 0.07)
+    /// Normal red. Used for BLOCK and error messages.
+    static let red = Color(red: 0.80, green: 0.19, blue: 0.19)
+    /// Normal green. Used for ALLOW, success and hex data.
+    static let green = Color(red: 0.05, green: 0.74, blue: 0.47)
+    /// Normal yellow. Used for warnings and "not a binary" notices.
+    static let yellow = Color(red: 0.90, green: 0.90, blue: 0.06)
+    /// Normal blue. Used for section titles and offsets.
+    static let blue = Color(red: 0.14, green: 0.45, blue: 0.78)
+    /// Normal magenta. Used for ARM64 mnemonics.
+    static let magenta = Color(red: 0.74, green: 0.25, blue: 0.74)
+    /// Normal cyan. Used for file names and labels.
+    static let cyan = Color(red: 0.07, green: 0.66, blue: 0.80)
+    /// Normal white. Used for plain output text.
+    static let white = Color(red: 0.90, green: 0.90, blue: 0.90)
+    /// Bright black (grey). Used for dimmed text such as ASCII columns.
+    static let brightBlack = Color(red: 0.40, green: 0.40, blue: 0.40)
+    /// Bright red. Used for hard blocks and errors that need attention.
+    static let brightRed = Color(red: 0.95, green: 0.30, blue: 0.30)
+    /// Bright green. Used for the strongest "OK" highlights.
+    static let brightGreen = Color(red: 0.14, green: 0.82, blue: 0.55)
+    /// Bright yellow. Used for the hot entropy warning.
+    static let brightYellow = Color(red: 0.96, green: 0.96, blue: 0.26)
+    /// Bright blue. Used for hex addresses.
+    static let brightBlue = Color(red: 0.23, green: 0.56, blue: 0.92)
+    /// Bright magenta. Used for ARM64 branch targets.
+    static let brightMagenta = Color(red: 0.84, green: 0.44, blue: 0.84)
+    /// Bright cyan. Used for values such as hashes and sizes.
+    static let brightCyan = Color(red: 0.16, green: 0.72, blue: 0.86)
+    /// Bright white. Used for headings inside the terminal.
+    static let brightWhite = Color(red: 1.00, green: 1.00, blue: 1.00)
 }
 
 extension View {
@@ -306,14 +352,101 @@ final class Workbench {
         defer {
             if scoped { url.stopAccessingSecurityScopedResource() }
         }
-        do {
-            // Read the whole file into memory (triage needs all bytes for hashing and entropy).
-            let bytes = try Data(contentsOf: url)
-            // Replace the workbench contents with the new file.
-            load(data: bytes, name: url.lastPathComponent)
-        } catch {
-            // Report failure instead of crashing.
-            lastMessage = "Read failed: \(error.localizedDescription)"
+        // Files from iCloud Drive, Dropbox, web downloads and AirDrop may not be on disk yet.
+        // NSFileCoordinator makes the file provider download it first and gives us a safe, readable URL.
+        var coordinatorError: NSError?
+        // Holds the bytes (or the read error) produced inside the coordinator's block.
+        var bytes: Data?
+        var readError: Error?
+        // Ask the coordinator for read access; the block runs once the file is ready.
+        NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordinatorError) { readableURL in
+            do {
+                // Read the whole file into memory (triage needs all bytes for hashing and entropy).
+                bytes = try Data(contentsOf: readableURL)
+            } catch {
+                // Keep the error so we can show it after the block returns.
+                readError = error
+            }
+        }
+        // Report the first failure we found: coordination first, then the read itself.
+        if let failure = coordinatorError ?? readError {
+            lastMessage = "Read failed: \(failure.localizedDescription)"
+            return
+        }
+        // Hand the bytes to the binary-only router, which analyzes binaries and opens archives.
+        if let bytes {
+            openPayload(bytes, name: url.lastPathComponent)
+        }
+    }
+
+    /// Opens only binaries. Archives (ZIP, gzip) are unpacked and their binary is used; text and pictures are refused.
+    /// - Parameters:
+    ///   - bytes: the whole file the user picked or received.
+    ///   - name: the file's name, shown in the header.
+    func openPayload(_ bytes: Data, name: String) {
+        // Decide what the file holds from its first bytes, never from its name.
+        switch BinaryAnalyzer.classify(bytes) {
+        case .executable, .unknownData:
+            // A program or raw binary: analyze it directly.
+            load(data: bytes, name: name)
+        case .zipArchive, .gzipArchive:
+            // A container: take out the files and keep only the binaries.
+            do {
+                // Expand the archive into its files.
+                let entries = try ArchiveReader.entries(in: bytes)
+                // Keep the files that are binaries. Programs come first; raw binary data is the fallback.
+                let programs = entries.filter { if case .executable = BinaryAnalyzer.classify($0.data) { return true } else { return false } }
+                let rawBinaries = entries.filter { BinaryAnalyzer.classify($0.data) == .unknownData }
+                let candidates = programs.isEmpty ? rawBinaries : programs
+                // Use the largest binary, since it is most likely the real program rather than a helper.
+                guard let chosen = candidates.max(by: { $0.data.count < $1.data.count }) else {
+                    // Nothing binary inside: only text or pictures.
+                    lastMessage = "\(name) holds no binary. It contains only text or pictures, so BinaryBino did not open it."
+                    return
+                }
+                // Load the chosen binary and remember where it came from.
+                load(data: chosen.data, name: "\((chosen.name as NSString).lastPathComponent) (from \(name))")
+                // Say how many other binaries were skipped, so the user knows the choice was made.
+                if candidates.count > 1 {
+                    lastMessage = "\(name) holds \(candidates.count) binaries. Opened the largest: \((chosen.name as NSString).lastPathComponent)."
+                }
+            } catch {
+                // Report the archive problem in the Notice alert.
+                lastMessage = "\(name): \(error.localizedDescription)"
+            }
+        case .text, .media:
+            // Text and pictures are not binaries, so refuse them with a clear reason.
+            lastMessage = "\(name) is not a binary. BinaryBino opens executables, firmware and archives that contain them, not text or pictures."
+        }
+    }
+
+    /// Loads a file that was copied in another app (Files, Photos, Mail, Safari), READ-gated.
+    /// Uses the clipboard's file item provider, so the file never needs a visible path.
+    func pasteFile() {
+        // Pasting a file is an import, so it falls under the READ switch.
+        guard guardrails.request(.importBinary) else {
+            lastMessage = "Blocked: Read permission is off (paste file)."
+            return
+        }
+        // Take the first item on the clipboard that can provide a file.
+        guard let provider = UIPasteboard.general.itemProviders.first else {
+            lastMessage = "The clipboard has no file. Copy a file in Files first."
+            return
+        }
+        // Use the file's own name when the source app gives one, otherwise fall back to a generic name.
+        let suggested = provider.suggestedName ?? "pasted-file"
+        // Ask for a temporary copy of the file. iOS deletes it when the callback returns, so read it inside.
+        provider.loadFileRepresentation(forTypeIdentifier: UTType.item.identifier) { url, error in
+            // Read the bytes while the temporary copy still exists.
+            let bytes = url.flatMap { try? Data(contentsOf: $0) }
+            // The callback runs on a background queue; hop back to the main actor to update the UI.
+            Task { @MainActor in
+                if let bytes {
+                    self.load(data: bytes, name: suggested)
+                } else {
+                    self.lastMessage = "Paste file failed: \(error?.localizedDescription ?? "unknown error")"
+                }
+            }
         }
     }
 
@@ -457,6 +590,8 @@ final class Workbench {
 struct ContentView: View {
     /// The one Workbench for the session. `@State` keeps the same instance across redraws.
     @State private var workbench = Workbench()
+    /// Language, font, text size, zoom and accessibility choices, saved in UserDefaults.
+    @State private var settings = AppSettings()
     /// Persisted theme choice. Stored as the raw string; default is "dark".
     @AppStorage("appearanceMode") private var appearanceRaw = AppearanceMode.dark.rawValue
 
@@ -475,23 +610,46 @@ struct ContentView: View {
         TabView {
             // Screen 1: file headers, hashes and entropy.
             TriageView(workbench: workbench)
-                .tabItem { Label("Triage", systemImage: "waveform.path.ecg") }
+                .noticeBar(workbench, reduceMotion: settings.reduceMotion)
+                .tabItem { Label(L("Triage"), systemImage: "waveform.path.ecg") }
             // Screen 2: hex viewer, strings and ARM64 decoder.
             HexArmView(workbench: workbench)
-                .tabItem { Label("Hex & ARM64", systemImage: "number") }
-            // Screen 3: the three permission switches and the theme switcher.
-            PermissionsView(guardrails: workbench.guardrails, appearance: appearance)
-                .tabItem { Label("Permissions", systemImage: "lock.shield") }
-            // Screen 4: the read-only audit log.
+                .noticeBar(workbench, reduceMotion: settings.reduceMotion)
+                .tabItem { Label(L("Hex & ARM64"), systemImage: "number") }
+            // Screen 3: the read-only audit log, with export.
             AuditView(guardrails: workbench.guardrails)
-                .tabItem { Label("Audit Log", systemImage: "list.bullet.rectangle") }
+                .noticeBar(workbench, reduceMotion: settings.reduceMotion)
+                .tabItem { Label(L("Audit Log"), systemImage: "list.bullet.rectangle") }
+            // Screen 4: Settings holds the Read/Modify/Write permissions and the theme.
+            SettingsView(guardrails: workbench.guardrails, appearance: appearance, settings: settings)
+                .noticeBar(workbench, reduceMotion: settings.reduceMotion)
+                .tabItem { Label(L("Settings"), systemImage: "gearshape.2") }
         }
         // Force the chosen theme (nil = follow iOS).
         .preferredColorScheme(appearance.wrappedValue.colorScheme)
+        // Selected tabs use the cyber-green tint.
+        .tint(Ansi.green)
+        // Font family chosen in Settings, applied to every text style that does not set its own font.
+        .fontDesign(settings.font.design)
+        // Text size chosen in Settings (Dynamic Type).
+        .dynamicTypeSize(settings.dynamicType)
+        // Bold text switch: asks SwiftUI for the bold legibility weight when on.
+        .environment(\.legibilityWeight, settings.boldText ? .bold : .regular)
+        // Whole-layout zoom from the Settings slider; scaling keeps taps on the right spot.
+        .scaleEffect(settings.zoom, anchor: .top)
+        // Pinch with two fingers to zoom; the result is clamped and saved by AppSettings.
+        .simultaneousGesture(
+            MagnifyGesture().onEnded { value in
+                // Multiply the saved zoom by the pinch amount.
+                settings.zoom = settings.zoom * value.magnification
+            }
+        )
+        // Rebuild the screens when the language changes, so every L() call shows the new language.
+        .id(settings.language)
         // File importer: the system file picker. Any file type, because binaries have no reliable extension.
         .fileImporter(
             isPresented: $workbench.showImporter,
-            allowedContentTypes: [.data, .item],
+            allowedContentTypes: [.data, .executable, .zip, .archive],
             allowsMultipleSelection: false
         ) { result in
             workbench.handleImport(result)
@@ -514,20 +672,115 @@ struct ContentView: View {
         .onOpenURL { url in
             workbench.handleOpenURL(url)
         }
-        // Alert for blocked actions, errors and confirmations. The binding turns nil/non-nil into true/false.
-        .alert(
-            "Notice",
-            isPresented: Binding(
-                get: { workbench.lastMessage != nil },
-                set: { if !$0 { workbench.lastMessage = nil } }
-            )
-        ) {
-            // Single dismiss button.
-            Button("OK", role: .cancel) {}
-        } message: {
-            // The text stored in the workbench.
-            Text(workbench.lastMessage ?? "")
+    }
+}
+
+/// Adds the terminal-style notice bar to a tab's screen. It sits just above the tab bar, never under it.
+extension View {
+    /// - Parameter workbench: the shared state whose `lastMessage` decides whether the banner shows.
+    func noticeBar(_ workbench: Workbench, reduceMotion: Bool) -> some View {
+        // safeAreaInset(edge: .bottom) stacks the banner above the tab bar and pushes the screen content up, so nothing is hidden.
+        self.safeAreaInset(edge: .bottom) {
+            // Show the banner only while there is a message to show.
+            if let message = workbench.lastMessage {
+                NoticeBanner(message: message) {
+                    // Dismissing clears the message, which removes the banner.
+                    workbench.lastMessage = nil
+                }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
         }
+        // Animate the banner in and out smoothly.
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: workbench.lastMessage)
+    }
+}
+
+/// A full-width button with an icon and one line of label text. The label shrinks instead of being cut off.
+struct ActionButton: View {
+    /// The button's visible text.
+    let title: String
+    /// The SF Symbol shown before the text.
+    let systemImage: String
+    /// What happens when the button is tapped.
+    let action: () -> Void
+
+    var body: some View {
+        // The whole rectangle is the tap target, at least 48 points tall for comfortable tapping.
+        Button(action: action) {
+            Label(L(title), systemImage: systemImage)
+                // A bold system font reads clearly on a dark background.
+                .font(.body.weight(.semibold))
+                // Keep the label on one line.
+                .lineLimit(1)
+                // If the text is still too wide (large Dynamic Type), shrink it rather than truncating.
+                .minimumScaleFactor(0.7)
+                // Fill the grid cell so every button is the same size.
+                .frame(maxWidth: .infinity, minHeight: 48)
+        }
+        // Bordered style gives a visible, tappable outline.
+        .buttonStyle(.bordered)
+        // Terminal green so the buttons match the terminal output.
+        .tint(Ansi.green)
+        // Large control size keeps the hit area generous.
+        .controlSize(.large)
+        // Give UI tests a stable name for this button.
+        .accessibilityIdentifier("action-\(title)")
+        // Pointer hover highlight for iPad trackpads and mice (no effect on touch-only iPhones).
+        .hoverEffect(.highlight)
+    }
+}
+
+/// A notice shown in terminal style: a `$` prompt, text coloured by severity, and a dismiss button.
+struct NoticeBanner: View {
+    /// The text to show.
+    let message: String
+    /// Called when the user taps the close button.
+    let onDismiss: () -> Void
+
+    /// The terminal colour for this message, chosen from its wording.
+    private var colour: Color {
+        // Lower-case once so the checks below ignore capitals.
+        let text = message.lowercased()
+        // Blocked actions and "not a binary" are warnings: yellow.
+        if text.contains("blocked") || text.contains("not a binary") || text.contains("holds no binary") { return Ansi.yellow }
+        // Failures and damaged files are errors: bright red.
+        if text.contains("failed") || text.contains("damaged") || text.contains("not a zip") || text.contains("cannot") { return Ansi.brightRed }
+        // Everything else (saved, opened, holds N binaries) is a success: green.
+        return Ansi.green
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            // The prompt symbol, in the same colour as the message.
+            Text(L("$")).foregroundStyle(colour)
+            // The message itself, wrapping onto as many lines as needed.
+            Text(message)
+                .foregroundStyle(colour)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+            // Close button with a 44-point hit area.
+            Button(action: onDismiss) {
+                Image(systemName: "xmark")
+                    .frame(width: 44, height: 44)
+            }
+            .foregroundStyle(Ansi.white)
+            .accessibilityLabel("Dismiss notice")
+        }
+        // Monospaced type, like a shell.
+        .font(.system(.footnote, design: .monospaced))
+        // Padding inside the banner.
+        .padding(12)
+        // Near-black fill, like a terminal window.
+        .background(Ansi.black, in: RoundedRectangle(cornerRadius: 10))
+        // Coloured border matching the message.
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(colour.opacity(0.8), lineWidth: 1))
+        // Keep the banner off the screen edges.
+        .padding(.horizontal, 12)
+        .padding(.bottom, 8)
+        // Group the banner's children into one accessibility container so UI tests find it as one element.
+        .accessibilityElement(children: .contain)
+        // UI tests look for this identifier.
+        .accessibilityIdentifier("noticeBanner")
     }
 }
 
@@ -543,29 +796,26 @@ struct TriageView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    // Action buttons: import, paste and export.
-                    HStack(spacing: 10) {
+                    // Action buttons in a two-column grid so every label has room and stays on one line.
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
                         // Opens the system file importer (READ gate runs when a file is chosen).
-                        Button {
+                        ActionButton(title: "Import", systemImage: "square.and.arrow.down") {
                             workbench.showImporter = true
-                        } label: {
-                            Label("Import", systemImage: "square.and.arrow.down")
                         }
                         // Reads hex from the clipboard (READ gate).
-                        Button {
+                        ActionButton(title: "Paste hex", systemImage: "doc.on.clipboard") {
                             workbench.pasteHex()
-                        } label: {
-                            Label("Paste hex", systemImage: "doc.on.clipboard")
+                        }
+                        // Reads a file that was copied in another app (READ gate).
+                        ActionButton(title: "Paste file", systemImage: "doc.on.doc") {
+                            workbench.pasteFile()
                         }
                         // Exports the triage report (WRITE gate). Disabled until a report exists.
-                        Button {
+                        ActionButton(title: "Report", systemImage: "square.and.arrow.up") {
                             workbench.exportReport()
-                        } label: {
-                            Label("Report", systemImage: "square.and.arrow.up")
                         }
                         .disabled(workbench.report == nil)
                     }
-                    .buttonStyle(.bordered)
 
                     // Either show the report cards or a hint about what to do.
                     if let r = workbench.report {
@@ -574,7 +824,7 @@ struct TriageView: View {
                         notesCard()
                     } else {
                         // Empty state: explain how to load a file.
-                        Text("Import a binary, paste hex, or open a file from the Share Sheet.")
+                        Text(L("Import a binary, paste hex, or open a file from the Share Sheet."))
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
@@ -584,7 +834,9 @@ struct TriageView: View {
             }
             // Deep background behind the scroll content.
             .background(Theme.background)
-            .navigationTitle("Triage")
+            .navigationTitle(L("Triage"))
+            // Centre the title in the bar instead of left-aligned large text.
+            .navigationBarTitleDisplayMode(.inline)
         }
     }
 
@@ -593,7 +845,7 @@ struct TriageView: View {
     private func headerCard(_ r: TriageReport) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             // Card title.
-            Text("Header").font(.headline)
+            Text(L("Header")).font(.headline)
             // One key-value row per fact.
             kv("File", r.fileName)
             kv("Size", ByteCountFormatter.string(fromByteCount: Int64(r.byteCount), countStyle: .file))
@@ -619,13 +871,13 @@ struct TriageView: View {
     private func entropyCard(_ r: TriageReport) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             // Title.
-            Text("Entropy").font(.headline)
+            Text(L("Entropy")).font(.headline)
             // Overall value with three decimals, in monospaced type.
             Text(String(format: "%.3f / 8.0 bits per byte", r.overallEntropy))
                 .font(.system(.body, design: .monospaced))
             // Warning when the whole file looks compressed or encrypted.
             if r.overallEntropy >= 7.2 {
-                Text("High overall entropy: likely packed, compressed or encrypted.")
+                Text(L("High overall entropy: likely packed, compressed or encrypted."))
                     .font(.footnote)
                     .foregroundStyle(.orange)
             }
@@ -648,7 +900,7 @@ struct TriageView: View {
             }
             .frame(height: 90)
             // Legend explaining the strip.
-            Text("Each column is a 4 KB block. Red ≥ 7.2, amber ≥ 6.0, grey below.")
+            Text(L("Each column is a 4 KB block. Red ≥ 7.2, amber ≥ 6.0, grey below."))
                 .font(.caption2)
                 .foregroundStyle(.secondary)
         }
@@ -662,7 +914,7 @@ struct TriageView: View {
             Text("Analyst notes (\(workbench.notes.count))").font(.headline)
             if workbench.notes.isEmpty {
                 // Hint for empty state.
-                Text("Tap a byte in the Hex tab to add a note.")
+                Text(L("Tap a byte in the Hex tab to add a note."))
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
@@ -737,9 +989,9 @@ struct HexArmView: View {
         NavigationStack {
             VStack(spacing: 8) {
                 // Segmented control to switch panes.
-                Picker("Pane", selection: $pane) {
+                Picker(L("Pane"), selection: $pane) {
                     ForEach(Pane.allCases) { p in
-                        Text(p.rawValue).tag(p)
+                        Text(L(p.rawValue)).tag(p)
                     }
                 }
                 .pickerStyle(.segmented)
@@ -752,7 +1004,9 @@ struct HexArmView: View {
             }
             .padding(.horizontal)
             .background(Theme.background)
-            .navigationTitle("Hex & ARM64")
+            .navigationTitle(L("Hex & ARM64"))
+            // Centre the title in the bar.
+            .navigationBarTitleDisplayMode(.inline)
             // Export button in the nav bar (WRITE-gated inside exportPatched()).
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -785,7 +1039,7 @@ struct HexPane: View {
         let rowCount = (count + bytesPerRow - 1) / bytesPerRow
         return Group {
             if count == 0 {
-                Text("No binary loaded.").font(.footnote).foregroundStyle(.secondary)
+                Text(L("No binary loaded.")).font(.footnote).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
@@ -828,7 +1082,8 @@ struct HexRow: View {
             // Offset column, eight hex digits, zero-padded.
             Text(String(format: "%08lX", start))
                 .font(.system(size: 11, design: .monospaced))
-                .foregroundStyle(.secondary)
+                // Terminal blue for addresses.
+                .foregroundStyle(Ansi.blue)
             // Hex bytes, each individually tappable.
             HStack(spacing: 4) {
                 ForEach(0..<inRow, id: \.self) { col in
@@ -836,16 +1091,16 @@ struct HexRow: View {
                     let offset = start + col
                     Text(String(format: "%02X", workbench.byte(at: offset)))
                         .font(.system(size: 11, design: .monospaced))
-                        // Orange marks bytes changed by a committed patch.
-                        .foregroundStyle(workbench.isPatched(offset) ? Color.orange : Color.primary)
+                        // Yellow marks bytes changed by a committed patch; plain terminal green otherwise.
+                        .foregroundStyle(workbench.isPatched(offset) ? Ansi.yellow : Ansi.green)
                         // Tap opens the editor for this byte.
                         .onTapGesture { onTap(offset) }
                 }
             }
-            // ASCII column: printable characters shown, everything else a dot.
+            // ASCII column: printable characters shown, everything else a dot, in terminal cyan.
             Text(asciiPreview(start: start, count: inRow))
                 .font(.system(size: 11, design: .monospaced))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Ansi.cyan)
         }
     }
 
@@ -886,35 +1141,35 @@ struct ByteEditSheet: View {
                         .font(.system(.body, design: .monospaced))
                 }
                 // Stage a patch (MODIFY gate runs on the button).
-                Section("Stage patch (two hex digits)") {
+                Section(L("Stage patch (two hex digits)")) {
                     TextField("e.g. 90", text: $hexValue)
                         .font(.system(.body, design: .monospaced))
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                    Button("Stage patch") {
+                    Button(L("Stage patch")) {
                         workbench.stagePatch(offset: offset, hexValue: hexValue)
                     }
                 }
                 // Commit staged patches (MODIFY gate runs inside saveEdits).
                 Section("Staged changes: \(workbench.stagedPatches.count)") {
-                    Button("Save edits") {
+                    Button(L("Save edits")) {
                         workbench.saveEdits()
                     }
                 }
                 // Add a note at this offset (MODIFY gate runs inside addNote).
-                Section("Analyst note") {
+                Section(L("Analyst note")) {
                     TextField("Note text", text: $noteText)
-                    Button("Add note") {
+                    Button(L("Add note")) {
                         workbench.addNote(offset: offset, text: noteText)
                         noteText = ""
                     }
                 }
             }
-            .navigationTitle("Byte edit")
+            .navigationTitle(L("Byte edit"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
+                    Button(L("Done")) { dismiss() }
                 }
             }
         }
@@ -935,7 +1190,7 @@ struct StringsPane: View {
             HStack {
                 Stepper("Min \(workbench.minStringLength)", value: $workbench.minStringLength, in: 2...64)
                     .font(.footnote)
-                Toggle("UTF-16LE", isOn: $workbench.utf16Strings)
+                Toggle(L("UTF-16LE"), isOn: $workbench.utf16Strings)
                     .font(.footnote)
                     .toggleStyle(.button)
                     // Re-scan when the encoding changes.
@@ -993,7 +1248,7 @@ struct DecoderPane: View {
                     .font(.system(.body, design: .monospaced))
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
-                Button("Decode 64") { decodeNow() }
+                Button(L("Decode 64")) { decodeNow() }
                     .buttonStyle(.bordered)
             }
             // x86 hint line (only filled after a decode).
@@ -1038,67 +1293,42 @@ struct DecoderPane: View {
     }
 }
 
-// MARK: - Screen 3: Permissions
-
-/// The three permission switches (no biometrics) plus the theme switcher.
-struct PermissionsView: View {
-    /// The guardrail object whose switches we bind to.
-    @Bindable var guardrails: GuardrailManager
-    /// Theme choice binding (owned by ContentView).
-    let appearance: Binding<AppearanceMode>
-
-    /// Screen layout.
-    var body: some View {
-        NavigationStack {
-            Form {
-                // READ switch.
-                Section {
-                    Toggle("Import, Share Sheet & clipboard hex", isOn: $guardrails.canReadFiles)
-                } header: {
-                    Text("Read: bring bytes in")
-                } footer: {
-                    Text("Off blocks the file importer, Open-in / Share Sheet files and pasted hex.")
-                }
-                // MODIFY switch.
-                Section {
-                    Toggle("Byte patches, notes & saving edits", isOn: $guardrails.canModifyEntries)
-                } header: {
-                    Text("Modify: change or annotate")
-                } footer: {
-                    Text("Off = Read-Only Forensic Mode. Nothing in the binary can change.")
-                }
-                // WRITE switch.
-                Section {
-                    Toggle("Export patched binary & reports", isOn: $guardrails.canWriteExports)
-                } header: {
-                    Text("Write: send bytes out")
-                } footer: {
-                    Text("Off blocks every save dialog from this app.")
-                }
-                // Theme switcher.
-                Section("Appearance") {
-                    Picker("Theme", selection: appearance) {
-                        ForEach(AppearanceMode.allCases) { mode in
-                            Text(mode.label).tag(mode)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                }
-            }
-            // Let our background show through the grouped form.
-            .scrollContentBackground(.hidden)
-            .background(Theme.background)
-            .navigationTitle("Permissions")
-        }
-    }
-}
-
-// MARK: - Screen 4: Audit log
+// MARK: - Screen 3: Audit log
 
 /// Read-only list of every permitted or blocked action, newest first.
 struct AuditView: View {
     /// The guardrail object that owns the log.
     let guardrails: GuardrailManager
+    /// The temporary text file that the share sheet sends (AirDrop, Files, Mail, etc.). Rebuilt whenever the log changes.
+    @State private var exportURL: URL?
+
+    /// Builds the plain-text version of the whole log, one line per decision, oldest first.
+    /// - Returns: a multi-line string that anyone can read on a Mac or PC.
+    private func logText() -> String {
+        // Header line so the exported file explains itself.
+        var lines = ["BinaryBino audit log (\(guardrails.auditLog.count) entries)"]
+        // One line per entry: time, outcome, operation and the permission that decided it.
+        for entry in guardrails.auditLog {
+            // Format the timestamp the same way the screen does.
+            let when = entry.timestamp.formatted(.dateTime.year().month().day().hour().minute().second())
+            // Outcome word: ALLOW or BLOCK.
+            let outcome = entry.allowed ? "ALLOW" : "BLOCK"
+            // Append the finished line.
+            lines.append("\(when)  \(outcome)  \(entry.action.rawValue)  (\(entry.permission.rawValue))")
+        }
+        // Join with newlines and end with one.
+        return lines.joined(separator: "\n") + "\n"
+    }
+
+    /// Writes the current log to a temporary .txt file and remembers its URL for the share button.
+    private func refreshExportFile() {
+        // Build a file name in the app's temporary folder.
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("BinaryBino-audit-log.txt")
+        // Write the text atomically so the share sheet never reads a half-written file.
+        try? logText().write(to: url, atomically: true, encoding: .utf8)
+        // Keep the URL so the ShareLink can use it.
+        exportURL = url
+    }
 
     /// Screen layout.
     var body: some View {
@@ -1106,7 +1336,7 @@ struct AuditView: View {
             List {
                 // Show an explicit empty state before anything has happened.
                 if guardrails.auditLog.isEmpty {
-                    Text("No actions yet.").foregroundStyle(.secondary)
+                    Text(L("No actions yet.")).foregroundStyle(.secondary)
                 }
                 // Reverse so the newest entry is at the top.
                 ForEach(guardrails.auditLog.reversed()) { entry in
@@ -1115,25 +1345,55 @@ struct AuditView: View {
                             // Outcome badge: green ALLOW or red BLOCK.
                             Text(entry.allowed ? "ALLOW" : "BLOCK")
                                 .font(.system(.caption, design: .monospaced).bold())
-                                .foregroundStyle(entry.allowed ? Color.green : Color.red)
-                            // Operation name.
+                                // Terminal green for allowed, bright red for blocked.
+                                .foregroundStyle(entry.allowed ? Ansi.green : Ansi.brightRed)
+                            // Operation name, in terminal cyan.
                             Text(entry.action.rawValue)
                                 .font(.system(.caption, design: .monospaced))
-                            // Permission family that decided it.
+                                .foregroundStyle(Ansi.cyan)
+                            // Permission family that decided it, in terminal yellow.
                             Text(entry.permission.rawValue.uppercased())
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
+                                .font(.system(.caption2, design: .monospaced))
+                                .foregroundStyle(Ansi.yellow)
                         }
-                        // Timestamp with hours, minutes and seconds.
+                        // Timestamp with hours, minutes and seconds, in dim grey like a terminal log.
                         Text(entry.timestamp.formatted(.dateTime.year().month().day().hour().minute().second()))
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+                            .font(.system(.caption2, design: .monospaced))
+                            .foregroundStyle(Ansi.brightBlack)
                     }
+                    // Each log row sits on the terminal background.
+                    .listRowBackground(Ansi.black)
                 }
             }
             .scrollContentBackground(.hidden)
-            .background(Theme.background)
-            .navigationTitle("Audit Log")
+            .background(Ansi.black)
+            // Centred title in the bar.
+            .navigationTitle(L("Audit Log"))
+            .navigationBarTitleDisplayMode(.inline)
+            // Keep the export file in step with the log.
+            .onAppear { refreshExportFile() }
+            .onChange(of: guardrails.auditLog.count) { _, _ in refreshExportFile() }
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    // When Write is on, the system share sheet opens directly (AirDrop, Save to Files, Mail, ...).
+                    if guardrails.canWriteExports, let url = exportURL {
+                        ShareLink(item: url) {
+                            Label(L("Export"), systemImage: "square.and.arrow.up")
+                        }
+                        // Record the allowed export in the audit log when the user taps it.
+                        .simultaneousGesture(TapGesture().onEnded { _ = guardrails.request(.exportReport) })
+                        .accessibilityIdentifier("auditExport")
+                    } else {
+                        // Write is off: the tap is refused and logged as BLOCK, nothing is shared.
+                        Button {
+                            _ = guardrails.request(.exportReport)
+                        } label: {
+                            Label(L("Export blocked"), systemImage: "square.and.arrow.up.trianglebadge.exclamationmark")
+                        }
+                        .accessibilityIdentifier("auditExportBlocked")
+                    }
+                }
+            }
         }
     }
 }

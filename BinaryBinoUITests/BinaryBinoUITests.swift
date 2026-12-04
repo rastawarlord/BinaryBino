@@ -1,0 +1,353 @@
+// BinaryBinoUITests.swift
+// Layout and interaction tests that drive the real app in the Simulator.
+// They check that every screen, button, switch and notice is present, visible, the right size, and inside the screen.
+
+import XCTest  // Apple's UI testing framework: XCUIApplication, XCUIElement and XCTest assertions.
+
+/// Tests for the four tabs, the Triage button grid, the notice banner, the permission switches and the audit log.
+final class BinaryBinoUITests: XCTestCase {
+
+    /// The running app instance, relaunched fresh for every test.
+    var app: XCUIApplication!
+
+    /// Runs before each test: start a clean instance of the app.
+    override func setUpWithError() throws {
+        // Stop at the first failed assertion so the report points at the real problem.
+        continueAfterFailure = false
+        // Create the app driver and launch it.
+        app = XCUIApplication()
+        // Force English at launch: a launch argument overrides any saved language, so a Chinese test cannot leak into later tests.
+        app.launchArguments += ["-settings.language", "en"]
+        app.launch()
+        // Always start on the Triage tab, so a tab left open by an earlier test cannot hide the button grid.
+        let triage = app.tabBars.buttons["Triage"]
+        if triage.waitForExistence(timeout: 10) {
+            triage.tap()
+        }
+    }
+
+    /// Runs after each test: restore the Read switch, which some tests turn off, so the app is left as it was found.
+    override func tearDownWithError() throws {
+        // Only act if the app is still running.
+        if app.state == .runningForeground {
+            // Keep a screenshot of the final screen for every test, so a failure can be inspected in the result bundle.
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.name = "final-screen"
+            shot.lifetime = .deleteOnSuccess
+            add(shot)
+            // Make sure the Settings tab is open, then turn the Read switch back on.
+            openTab("Settings")
+            let readSwitch = switchContaining("clipboard hex")
+            if readSwitch.exists {
+                setSwitch(readSwitch, to: "1")
+            }
+        }
+        // Close the app.
+        app.terminate()
+    }
+
+    // MARK: - Helpers
+
+    /// Opens one of the four tabs by its title.
+    /// - Parameter title: the tab title, for example "Settings".
+    private func openTab(_ title: String) {
+        // Tab bar buttons are found by their visible title.
+        app.tabBars.buttons[title].tap()
+    }
+
+    /// Finds a switch whose label contains the given text.
+    /// - Parameter text: part of the switch's label.
+    /// - Returns: the matching switch element.
+    private func switchContaining(_ text: String) -> XCUIElement {
+        // Match on the label, so the test does not depend on the switch's position on screen.
+        app.switches.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+    }
+
+    /// Sets a switch to the wanted state ("1" = on, "0" = off), tapping its knob and waiting until the value really changed.
+    /// - Parameters:
+    ///   - toggle: the switch to set.
+    ///   - wanted: the value to reach, "1" or "0".
+    private func setSwitch(_ toggle: XCUIElement, to wanted: String) {
+        // Nothing to do if it already has the wanted value.
+        if (toggle.value as? String) == wanted { return }
+        // Tap the knob side of the switch so the tap lands on the control itself.
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+        // Wait for the accessibility value to update, since the UI can take a moment to redraw.
+        let predicate = NSPredicate(format: "value == %@", wanted)
+        let expectation = XCTNSPredicateExpectation(predicate: predicate, object: toggle)
+        _ = XCTWaiter().wait(for: [expectation], timeout: 5)
+    }
+
+    /// The full window frame, used to check that elements sit inside the visible screen.
+    private var screenFrame: CGRect {
+        // The first window is the app's main window.
+        app.windows.firstMatch.frame
+    }
+
+    /// Asserts that an element lies completely inside the screen, allowing 1 point of rounding error.
+    /// - Parameters:
+    ///   - element: the element to check.
+    ///   - name: a label used in the failure message.
+    private func assertInsideScreen(_ element: XCUIElement, _ name: String, file: StaticString = #filePath, line: UInt = #line) {
+        // Read the element's frame once.
+        let frame = element.frame
+        // Compare each edge with the screen edges.
+        XCTAssertGreaterThanOrEqual(frame.minX, screenFrame.minX - 1, "\(name) runs off the left edge", file: file, line: line)
+        XCTAssertLessThanOrEqual(frame.maxX, screenFrame.maxX + 1, "\(name) runs off the right edge", file: file, line: line)
+        XCTAssertGreaterThanOrEqual(frame.minY, screenFrame.minY - 1, "\(name) runs off the top", file: file, line: line)
+        XCTAssertLessThanOrEqual(frame.maxY, screenFrame.maxY + 1, "\(name) runs off the bottom", file: file, line: line)
+    }
+
+    // MARK: - Tabs
+
+    /// All four screens are reachable from the tab bar, and each one shows its own heading.
+    func testFourTabsNavigateToTheirScreens() {
+        // Triage is the first screen and is open at launch.
+        XCTAssertTrue(app.tabBars.buttons["Triage"].exists)
+        XCTAssertTrue(app.tabBars.buttons["Hex & ARM64"].exists)
+        XCTAssertTrue(app.tabBars.buttons["Settings"].exists)
+        XCTAssertTrue(app.tabBars.buttons["Audit Log"].exists)
+
+        // Open each tab and check its heading appears.
+        openTab("Settings")
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+        openTab("Audit Log")
+        XCTAssertTrue(app.navigationBars["Audit Log"].waitForExistence(timeout: 5))
+        openTab("Hex & ARM64")
+        XCTAssertTrue(app.navigationBars["Hex & ARM64"].waitForExistence(timeout: 5))
+        openTab("Triage")
+        XCTAssertTrue(app.navigationBars["Triage"].waitForExistence(timeout: 5))
+    }
+
+    /// The tabs appear in the order the user asked for: Triage, Hex & ARM64, Audit Log, Settings.
+    func testTabOrderIsTriageHexAuditSettings() {
+        // Read the labels of the tab bar buttons from left to right.
+        let labels = app.tabBars.buttons.allElementsBoundByIndex.map { $0.label }
+        XCTAssertEqual(labels, ["Triage", "Hex & ARM64", "Audit Log", "Settings"])
+    }
+
+    /// The Settings tab uses a gear-style icon, and the old Permissions tab is gone.
+    func testSettingsTabReplacesPermissions() {
+        XCTAssertFalse(app.tabBars.buttons["Permissions"].exists)
+        XCTAssertTrue(app.tabBars.buttons["Settings"].exists)
+    }
+
+    /// Each top-level screen shows its title centred in the bar (inline title), not large and left-aligned.
+    func testTitlesAreInlineAndCentred() {
+        // Visit each tab and check its navigation bar sits across the top of the screen.
+        for title in ["Triage", "Hex & ARM64", "Audit Log", "Settings"] {
+            openTab(title)
+            let bar = app.navigationBars[title]
+            XCTAssertTrue(bar.waitForExistence(timeout: 5), "\(title) title bar missing")
+            // The title is centred: its midpoint sits within a few points of the screen's midpoint.
+            let heading = bar.staticTexts[title]
+            if heading.exists {
+                XCTAssertEqual(heading.frame.midX, screenFrame.midX, accuracy: 4, "title not centred on \(title)")
+            }
+        }
+    }
+
+    /// The audit log has an export button that opens the share sheet (AirDrop, Files, Mail) while Write is on.
+    func testAuditLogHasExportButton() {
+        openTab("Audit Log")
+        XCTAssertTrue(app.buttons["auditExport"].waitForExistence(timeout: 5))
+    }
+
+    /// The tab bar sits at the bottom of the screen and is fully visible.
+    func testTabBarIsFullyOnScreen() {
+        // The tab bar element covers the four tab buttons.
+        let tabBar = app.tabBars.firstMatch
+        XCTAssertTrue(tabBar.waitForExistence(timeout: 5))
+        assertInsideScreen(tabBar, "tab bar")
+    }
+
+    // MARK: - Triage action buttons
+
+    /// The four action buttons form a two-by-two grid: two per row, equal sizes, with a gap between the rows.
+    func testActionButtonsFormATwoByTwoGrid() {
+        // Find the four buttons by their identifiers.
+        let importButton = app.buttons["action-Import"]
+        let pasteHex = app.buttons["action-Paste hex"]
+        let pasteFile = app.buttons["action-Paste file"]
+        let report = app.buttons["action-Report"]
+        for button in [importButton, pasteHex, pasteFile, report] {
+            XCTAssertTrue(button.waitForExistence(timeout: 5), "missing \(button.identifier)")
+        }
+        // Top row: Import and Paste hex share a top edge.
+        XCTAssertEqual(importButton.frame.minY, pasteHex.frame.minY, accuracy: 1)
+        // Bottom row: Paste file and Report share a top edge, below the top row.
+        XCTAssertEqual(pasteFile.frame.minY, report.frame.minY, accuracy: 1)
+        XCTAssertGreaterThan(pasteFile.frame.minY, importButton.frame.maxY)
+        // Every button has the same width, so no label is squeezed.
+        let width = importButton.frame.width
+        for button in [pasteHex, pasteFile, report] {
+            XCTAssertEqual(button.frame.width, width, accuracy: 1, "\(button.identifier) width differs")
+        }
+    }
+
+    /// Each action button is at least 44 points tall, the minimum comfortable touch target on iPhone.
+    func testActionButtonsAreTallEnoughToTap() {
+        for title in ["Import", "Paste hex", "Paste file", "Report"] {
+            let button = app.buttons["action-\(title)"]
+            XCTAssertTrue(button.waitForExistence(timeout: 5))
+            XCTAssertGreaterThanOrEqual(button.frame.height, 44, "\(title) is too short to tap")
+        }
+    }
+
+    /// Every action button sits inside the screen, so none is cut off at the edges.
+    func testActionButtonsFitOnScreen() {
+        for title in ["Import", "Paste hex", "Paste file", "Report"] {
+            let button = app.buttons["action-\(title)"]
+            XCTAssertTrue(button.waitForExistence(timeout: 5))
+            assertInsideScreen(button, title)
+        }
+    }
+
+    /// Report stays disabled until a file is loaded, so the user cannot export nothing.
+    func testReportIsDisabledWithoutAReport() {
+        XCTAssertFalse(app.buttons["action-Report"].isEnabled)
+    }
+
+    // MARK: - Notice banner and blocked actions
+
+    /// With Read switched off, Paste hex is blocked: the terminal banner appears, and the audit log records a BLOCK.
+    func testBlockedPasteShowsBannerAndAuditEntry() {
+        // Turn the Read switch off.
+        openTab("Settings")
+        let readSwitch = switchContaining("clipboard hex")
+        XCTAssertTrue(readSwitch.waitForExistence(timeout: 5))
+        setSwitch(readSwitch, to: "0")
+        XCTAssertEqual(readSwitch.value as? String, "0", "Read switch did not turn off")
+
+        // Try to paste hex.
+        openTab("Triage")
+        app.buttons["action-Paste hex"].tap()
+
+        // The terminal-style banner shows the reason.
+        let banner = app.otherElements["noticeBanner"]
+        if !banner.waitForExistence(timeout: 5) {
+            // Record what the screen looked like and what elements exist, so the failure can be diagnosed.
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.name = "no-banner"
+            shot.lifetime = .deleteOnSuccess
+            add(shot)
+            let tree = XCTAttachment(string: app.debugDescription)
+            tree.name = "element-tree"
+            tree.lifetime = .deleteOnSuccess
+            add(tree)
+            XCTFail("notice banner did not appear")
+        }
+        XCTAssertTrue(banner.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Blocked'")).firstMatch.exists)
+        // The banner sits above the tab bar, not under it.
+        assertInsideScreen(banner, "notice banner")
+        XCTAssertLessThanOrEqual(banner.frame.maxY, app.tabBars.firstMatch.frame.minY + 1)
+
+        // Dismiss it with the close button.
+        app.buttons["Dismiss notice"].tap()
+        XCTAssertFalse(banner.waitForExistence(timeout: 1))
+
+        // The audit log records the blocked attempt.
+        openTab("Audit Log")
+        XCTAssertTrue(app.staticTexts["BLOCK"].waitForExistence(timeout: 5))
+    }
+
+    // MARK: - Permissions screen
+
+    /// The three permission switches, the appearance picker, and the explanations all fit on screen.
+    func testPermissionsScreenFitsOnScreen() {
+        openTab("Settings")
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+        // Three switches: read, modify and write.
+        XCTAssertGreaterThanOrEqual(app.switches.count, 3)
+        for index in 0..<3 {
+            assertInsideScreen(app.switches.element(boundBy: index), "permission switch \(index + 1)")
+        }
+        // The appearance picker has System, Dark and Light.
+        XCTAssertTrue(app.buttons["Dark"].exists || app.segmentedControls.buttons["Dark"].exists)
+        XCTAssertTrue(app.buttons["Light"].exists || app.segmentedControls.buttons["Light"].exists)
+        XCTAssertTrue(app.buttons["System"].exists || app.segmentedControls.buttons["System"].exists)
+    }
+
+    /// Turning the Modify switch changes its value, and turning it back restores it.
+    func testModifySwitchToggles() {
+        openTab("Settings")
+        let modify = switchContaining("Byte patches")
+        XCTAssertTrue(modify.waitForExistence(timeout: 5))
+        // Record the starting state, then flip it and check it changed.
+        let before = modify.value as? String
+        let flipped = before == "1" ? "0" : "1"
+        setSwitch(modify, to: flipped)
+        XCTAssertEqual(modify.value as? String, flipped, "Modify switch did not change")
+        // Flip it back so the app is left as it was found.
+        setSwitch(modify, to: before ?? "1")
+        XCTAssertEqual(modify.value as? String, before, "Modify switch did not return")
+    }
+
+    // MARK: - Audit log
+
+    /// The audit log screen is readable: its title is visible and it sits inside the screen.
+    func testAuditLogScreenLayout() {
+        openTab("Audit Log")
+        XCTAssertTrue(app.navigationBars["Audit Log"].waitForExistence(timeout: 5))
+        assertInsideScreen(app.navigationBars["Audit Log"], "audit log title")
+    }
+
+    // MARK: - Larger text
+
+    /// With the largest accessibility text size, the button grid still shows all four buttons inside the screen.
+    func testButtonsStillFitAtLargestTextSize() {
+        // Relaunch with an accessibility text size.
+        app.terminate()
+        app = XCUIApplication()
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        app.launch()
+        for title in ["Import", "Paste hex", "Paste file", "Report"] {
+            let button = app.buttons["action-\(title)"]
+            XCTAssertTrue(button.waitForExistence(timeout: 5), "\(title) missing at large text size")
+            assertInsideScreen(button, title)
+        }
+    }
+    // MARK: - Settings: language, display, About
+
+    /// The Settings screen shows its sections: Language, Display, Permissions and About.
+    func testSettingsHasLanguageDisplayPermissionsAndAbout() {
+        openTab("Settings")
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+        for heading in ["Language", "Display", "Permissions", "About"] {
+            XCTAssertTrue(app.staticTexts[heading].exists || app.otherElements[heading].exists, "missing section \(heading)")
+        }
+    }
+
+    /// Switching to Chinese relabels the tabs, and switching back restores English.
+    func testLanguageSwitchToChineseAndBack() {
+        openTab("Settings")
+        // The language picker is a segmented control with the two self-names.
+        let chinese = app.segmentedControls.buttons["简体中文"]
+        XCTAssertTrue(chinese.waitForExistence(timeout: 5))
+        chinese.tap()
+        // The tab bar now shows Chinese names.
+        XCTAssertTrue(app.tabBars.buttons["初步分析"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.tabBars.buttons["设置"].exists)
+        // Switch back to English so the next test starts clean.
+        app.segmentedControls.buttons["English"].tap()
+        XCTAssertTrue(app.tabBars.buttons["Triage"].waitForExistence(timeout: 5))
+    }
+
+    /// Pinching zooms the layout, and the action buttons stay tappable afterwards.
+    func testPinchZoomKeepsButtonsTappable() {
+        // Zoom in with a two-finger pinch on the main window.
+        app.windows.firstMatch.pinch(withScale: 1.3, velocity: 1)
+        // The Paste hex button must still be found and hittable at the new zoom.
+        let paste = app.buttons["action-Paste hex"]
+        XCTAssertTrue(paste.waitForExistence(timeout: 5))
+        XCTAssertTrue(paste.isHittable, "Paste hex is not tappable after zooming")
+        // Pinch back out so the next test starts at normal zoom.
+        app.windows.firstMatch.pinch(withScale: 0.7, velocity: -1)
+    }
+
+    /// The Settings screen offers a reset button for every setting.
+    func testSettingsHasResetButton() {
+        openTab("Settings")
+        XCTAssertTrue(app.buttons["Reset settings"].waitForExistence(timeout: 5))
+    }
+}
