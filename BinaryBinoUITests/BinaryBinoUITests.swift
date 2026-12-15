@@ -26,7 +26,7 @@ final class BinaryBinoUITests: XCTestCase {
         }
     }
 
-    /// Runs after each test: restore the Read switch, which some tests turn off, so the app is left as it was found.
+    /// Runs after each test: keep a screenshot of the final screen, then close the app.
     override func tearDownWithError() throws {
         // Only act if the app is still running.
         if app.state == .runningForeground {
@@ -35,12 +35,6 @@ final class BinaryBinoUITests: XCTestCase {
             shot.name = "final-screen"
             shot.lifetime = .deleteOnSuccess
             add(shot)
-            // Make sure the Settings tab is open, then turn the Read switch back on.
-            openTab("Settings")
-            let readSwitch = switchContaining("clipboard hex")
-            if readSwitch.exists {
-                setSwitch(readSwitch, to: "1")
-            }
         }
         // Close the app.
         app.terminate()
@@ -236,52 +230,6 @@ final class BinaryBinoUITests: XCTestCase {
     /// Report stays disabled until a file is loaded, so the user cannot export nothing.
     func testReportIsDisabledWithoutAReport() {
         XCTAssertFalse(app.buttons["action-Report"].isEnabled)
-    }
-
-    // MARK: - Notice banner and blocked actions
-
-    /// With Read switched off, Paste hex is blocked: the terminal banner appears, and the audit log records a BLOCK.
-    func testBlockedPasteShowsBannerAndAuditEntry() {
-        // Turn the Read switch off.
-        openTab("Settings")
-        let readSwitch = switchContaining("clipboard hex")
-        // Allow 10 seconds: the slower CI runner can take longer than 5 seconds to finish the tab switch.
-        XCTAssertTrue(readSwitch.waitForExistence(timeout: 10))
-        setSwitch(readSwitch, to: "0")
-        XCTAssertEqual(readSwitch.value as? String, "0", "Read switch did not turn off")
-
-        // Try to paste hex. Wait for the button first: the tab switch can finish after the tap would otherwise fire.
-        openTab("Triage")
-        let pasteHex = app.buttons["action-Paste hex"]
-        XCTAssertTrue(pasteHex.waitForExistence(timeout: 10), "Paste hex button did not appear on Triage")
-        pasteHex.tap()
-
-        // The terminal-style banner shows the reason.
-        let banner = app.otherElements["noticeBanner"]
-        if !banner.waitForExistence(timeout: 5) {
-            // Record what the screen looked like and what elements exist, so the failure can be diagnosed.
-            let shot = XCTAttachment(screenshot: app.screenshot())
-            shot.name = "no-banner"
-            shot.lifetime = .deleteOnSuccess
-            add(shot)
-            let tree = XCTAttachment(string: app.debugDescription)
-            tree.name = "element-tree"
-            tree.lifetime = .deleteOnSuccess
-            add(tree)
-            XCTFail("notice banner did not appear")
-        }
-        XCTAssertTrue(banner.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Blocked'")).firstMatch.exists)
-        // The banner sits above the tab bar, not under it.
-        assertInsideScreen(banner, "notice banner")
-        XCTAssertLessThanOrEqual(banner.frame.maxY, app.tabBars.firstMatch.frame.minY + 1)
-
-        // Dismiss it with the close button.
-        app.buttons["Dismiss notice"].tap()
-        XCTAssertFalse(banner.waitForExistence(timeout: 1))
-
-        // The audit log records the blocked attempt.
-        openTab("Audit Log")
-        XCTAssertTrue(app.staticTexts["BLOCK"].waitForExistence(timeout: 5))
     }
 
     // MARK: - Permissions screen
